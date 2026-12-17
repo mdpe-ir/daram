@@ -88,6 +88,7 @@ final class AIConfig {
     this.toolMode = AIToolMode.native,
     this.maxTokens = 2048,
     this.temperature = 0.3,
+    this.reasoningEffort,
   });
 
   final AIProviderKind provider;
@@ -98,6 +99,15 @@ final class AIConfig {
   final AIToolMode toolMode;
   final int maxTokens;
   final double temperature;
+
+  /// Optional reasoning / thinking effort level (e.g. `low`, `medium`, `high`,
+  /// `xhigh`, `max`, `minimal`, `none`). `null` uses the model's default.
+  final String? reasoningEffort;
+
+  String? get normalizedReasoningEffort {
+    final trimmed = reasoningEffort?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
+  }
 
   bool get isConfigured =>
       apiKey.trim().isNotEmpty &&
@@ -113,6 +123,8 @@ final class AIConfig {
     AIToolMode? toolMode,
     int? maxTokens,
     double? temperature,
+    String? reasoningEffort,
+    bool clearReasoningEffort = false,
   }) => AIConfig(
     provider: provider ?? this.provider,
     baseUrl: baseUrl ?? this.baseUrl,
@@ -122,6 +134,9 @@ final class AIConfig {
     toolMode: toolMode ?? this.toolMode,
     maxTokens: maxTokens ?? this.maxTokens,
     temperature: temperature ?? this.temperature,
+    reasoningEffort: clearReasoningEffort
+        ? null
+        : (reasoningEffort ?? this.reasoningEffort),
   );
 
   /// Validates the configuration and returns a Persian error message.
@@ -261,14 +276,21 @@ class AIStreamText extends AIStreamEvent {
   final String text;
 }
 
+class AIStreamThinking extends AIStreamEvent {
+  const AIStreamThinking(this.text);
+  final String text;
+}
+
 class AIStreamToolCalls extends AIStreamEvent {
   const AIStreamToolCalls(this.calls);
   final List<ToolCall> calls;
 }
 
 class AIStreamDone extends AIStreamEvent {
-  const AIStreamDone({this.finishReason});
+  const AIStreamDone({this.finishReason, this.inputTokens, this.outputTokens});
   final String? finishReason;
+  final int? inputTokens;
+  final int? outputTokens;
 }
 
 class AIStreamError extends AIStreamEvent {
@@ -276,6 +298,18 @@ class AIStreamError extends AIStreamEvent {
   final String message;
   final String? code;
 }
+
+/// Human-readable label for a model reasoning/thinking effort value.
+String reasoningEffortLabelFa(String effort) => switch (effort.trim()) {
+  'none' => 'خاموش (none)',
+  'minimal' => 'حداقل (minimal)',
+  'low' => 'کم (low)',
+  'medium' => 'متوسط (medium)',
+  'high' => 'زیاد (high)',
+  'xhigh' => 'خیلی زیاد (xhigh)',
+  'max' => 'حداکثر (max)',
+  _ => effort,
+};
 
 /// Result of the "test connection" action.
 @immutable

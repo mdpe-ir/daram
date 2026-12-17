@@ -237,11 +237,24 @@ class ExportService {
       'counterparty',
       'is_receivable',
       'amount_rial',
+      'asset_kind',
+      'currency_code',
+      'quantity_micros',
+      'rate_rial',
+      'rate_date',
+      'is_market_rate',
       'due_date',
       'note',
       'created_at',
     },
-    'obligation_payments': {'id', 'obligation_id', 'amount_rial', 'paid_on'},
+    'obligation_payments': {
+      'id',
+      'obligation_id',
+      'amount_rial',
+      'quantity_micros',
+      'kind',
+      'paid_on',
+    },
     'asset_holdings': {
       'id',
       'name',
@@ -826,20 +839,61 @@ class ExportService {
       return value;
     }
 
-    final remaining = <String, int>{
-      for (final row in tables['obligations']!)
-        '${row['id']}': positiveInt(row['amount_rial'], Rial.maxAbsoluteValue),
-    };
-    for (final row in tables['obligation_payments']!) {
-      final id = '${row['obligation_id']}';
-      final balance = remaining[id];
-      final amount = positiveInt(row['amount_rial'], Rial.maxAbsoluteValue);
-      if (balance == null || amount > balance) {
+    final cashRemaining = <String, int>{};
+    final assetRemaining = <String, int>{};
+    for (final row in tables['obligations']!) {
+      final id = '${row['id']}';
+      final amount = row['amount_rial'];
+      final quantity = row['quantity_micros'];
+      if (amount != null && quantity == null) {
+        cashRemaining[id] = positiveInt(amount, Rial.maxAbsoluteValue);
+      } else if (amount == null && quantity != null) {
+        assetRemaining[id] = positiveInt(quantity, AssetQuantity.maxMicros);
+      } else {
         throw const ValidationException(
-          'پرداختی در فایل پشتیبان با مانده سازگار نیست.',
+          'مقدار مالی در فایل پشتیبان معتبر نیست.',
         );
       }
-      remaining[id] = balance - amount;
+    }
+    for (final row in tables['obligation_payments']!) {
+      if (row.containsKey('kind') && row['kind'] == null) {
+        throw const ValidationException(
+          'نوع پرداخت یا بخشودگی در فایل پشتیبان معتبر نیست.',
+        );
+      }
+      final kind = row['kind'] ?? 'payment';
+      if (kind != 'payment' && kind != 'forgiveness') {
+        throw const ValidationException(
+          'نوع پرداخت یا بخشودگی در فایل پشتیبان معتبر نیست.',
+        );
+      }
+      final id = '${row['obligation_id']}';
+      final amount = row['amount_rial'];
+      final quantity = row['quantity_micros'];
+      if ((amount != null) == (quantity != null)) {
+        throw const ValidationException(
+          'مقدار مالی در فایل پشتیبان معتبر نیست.',
+        );
+      }
+      if (amount != null) {
+        final balance = cashRemaining[id];
+        final value = positiveInt(amount, Rial.maxAbsoluteValue);
+        if (balance == null || value > balance) {
+          throw const ValidationException(
+            'پرداختی در فایل پشتیبان با مانده سازگار نیست.',
+          );
+        }
+        cashRemaining[id] = balance - value;
+      } else {
+        final balance = assetRemaining[id];
+        final value = positiveInt(quantity, AssetQuantity.maxMicros);
+        if (balance == null || value > balance) {
+          throw const ValidationException(
+            'پرداختی در فایل پشتیبان با مانده سازگار نیست.',
+          );
+        }
+        assetRemaining[id] = balance - value;
+      }
     }
 
     for (final row in tables['asset_holdings']!) {

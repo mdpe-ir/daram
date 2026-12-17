@@ -172,6 +172,24 @@ class MarketPriceService {
     }
   }
 
+  /// Extracts a quote for [kind]/[code] from an already-fetched [snapshot],
+  /// returning `null` if unavailable or invalid.
+  ({Rial rate, DateTime updatedAt, String source})? quoteFromSnapshot(
+    MarketSnapshot snapshot,
+    AssetKind kind, {
+    String? code,
+  }) {
+    if (!supports(kind, code)) return null;
+    final target = _targetFor(kind, code);
+    final quote = snapshot.quoteOf(target.kind, target.symbol);
+    if (quote == null) return null;
+    final rate = quote.kind == MarketAssetKind.crypto
+        ? quote.priceRial
+        : quote.sellRial ?? quote.priceRial;
+    if (rate.value <= 0) return null;
+    return (rate: rate, updatedAt: quote.updatedAt, source: quote.source);
+  }
+
   /// Drops the cached snapshot and makes the next call fetch again.
   ///
   /// A fetch that is already running is allowed to finish for its callers but

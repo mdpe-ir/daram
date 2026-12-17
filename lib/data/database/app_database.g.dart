@@ -7616,9 +7616,77 @@ class $ObligationsTable extends Obligations
   late final GeneratedColumn<int> amountRial = GeneratedColumn<int>(
     'amount_rial',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.int,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<AssetKind?, String> assetKind =
+      GeneratedColumn<String>(
+        'asset_kind',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      ).withConverter<AssetKind?>($ObligationsTable.$converterassetKindn);
+  static const VerificationMeta _currencyCodeMeta = const VerificationMeta(
+    'currencyCode',
+  );
+  @override
+  late final GeneratedColumn<String> currencyCode = GeneratedColumn<String>(
+    'currency_code',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _quantityMicrosMeta = const VerificationMeta(
+    'quantityMicros',
+  );
+  @override
+  late final GeneratedColumn<int> quantityMicros = GeneratedColumn<int>(
+    'quantity_micros',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _rateRialMeta = const VerificationMeta(
+    'rateRial',
+  );
+  @override
+  late final GeneratedColumn<int> rateRial = GeneratedColumn<int>(
+    'rate_rial',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _rateDateMeta = const VerificationMeta(
+    'rateDate',
+  );
+  @override
+  late final GeneratedColumn<DateTime> rateDate = GeneratedColumn<DateTime>(
+    'rate_date',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isMarketRateMeta = const VerificationMeta(
+    'isMarketRate',
+  );
+  @override
+  late final GeneratedColumn<bool> isMarketRate = GeneratedColumn<bool>(
+    'is_market_rate',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_market_rate" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
   );
   static const VerificationMeta _dueDateMeta = const VerificationMeta(
     'dueDate',
@@ -7657,6 +7725,12 @@ class $ObligationsTable extends Obligations
     counterparty,
     isReceivable,
     amountRial,
+    assetKind,
+    currencyCode,
+    quantityMicros,
+    rateRial,
+    rateDate,
+    isMarketRate,
     dueDate,
     note,
     createdAt,
@@ -7705,8 +7779,45 @@ class $ObligationsTable extends Obligations
         _amountRialMeta,
         amountRial.isAcceptableOrUnknown(data['amount_rial']!, _amountRialMeta),
       );
-    } else if (isInserting) {
-      context.missing(_amountRialMeta);
+    }
+    if (data.containsKey('currency_code')) {
+      context.handle(
+        _currencyCodeMeta,
+        currencyCode.isAcceptableOrUnknown(
+          data['currency_code']!,
+          _currencyCodeMeta,
+        ),
+      );
+    }
+    if (data.containsKey('quantity_micros')) {
+      context.handle(
+        _quantityMicrosMeta,
+        quantityMicros.isAcceptableOrUnknown(
+          data['quantity_micros']!,
+          _quantityMicrosMeta,
+        ),
+      );
+    }
+    if (data.containsKey('rate_rial')) {
+      context.handle(
+        _rateRialMeta,
+        rateRial.isAcceptableOrUnknown(data['rate_rial']!, _rateRialMeta),
+      );
+    }
+    if (data.containsKey('rate_date')) {
+      context.handle(
+        _rateDateMeta,
+        rateDate.isAcceptableOrUnknown(data['rate_date']!, _rateDateMeta),
+      );
+    }
+    if (data.containsKey('is_market_rate')) {
+      context.handle(
+        _isMarketRateMeta,
+        isMarketRate.isAcceptableOrUnknown(
+          data['is_market_rate']!,
+          _isMarketRateMeta,
+        ),
+      );
     }
     if (data.containsKey('due_date')) {
       context.handle(
@@ -7752,6 +7863,32 @@ class $ObligationsTable extends Obligations
       amountRial: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}amount_rial'],
+      ),
+      assetKind: $ObligationsTable.$converterassetKindn.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}asset_kind'],
+        ),
+      ),
+      currencyCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency_code'],
+      ),
+      quantityMicros: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}quantity_micros'],
+      ),
+      rateRial: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}rate_rial'],
+      ),
+      rateDate: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}rate_date'],
+      ),
+      isMarketRate: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_market_rate'],
       )!,
       dueDate: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
@@ -7772,13 +7909,24 @@ class $ObligationsTable extends Obligations
   $ObligationsTable createAlias(String alias) {
     return $ObligationsTable(attachedDatabase, alias);
   }
+
+  static JsonTypeConverter2<AssetKind, String, String> $converterassetKind =
+      const EnumNameConverter<AssetKind>(AssetKind.values);
+  static JsonTypeConverter2<AssetKind?, String?, String?> $converterassetKindn =
+      JsonTypeConverter2.asNullable($converterassetKind);
 }
 
 class ObligationRow extends DataClass implements Insertable<ObligationRow> {
   final String id;
   final String counterparty;
   final bool isReceivable;
-  final int amountRial;
+  final int? amountRial;
+  final AssetKind? assetKind;
+  final String? currencyCode;
+  final int? quantityMicros;
+  final int? rateRial;
+  final DateTime? rateDate;
+  final bool isMarketRate;
   final DateTime? dueDate;
   final String? note;
   final DateTime createdAt;
@@ -7786,7 +7934,13 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
     required this.id,
     required this.counterparty,
     required this.isReceivable,
-    required this.amountRial,
+    this.amountRial,
+    this.assetKind,
+    this.currencyCode,
+    this.quantityMicros,
+    this.rateRial,
+    this.rateDate,
+    required this.isMarketRate,
     this.dueDate,
     this.note,
     required this.createdAt,
@@ -7797,7 +7951,27 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
     map['id'] = Variable<String>(id);
     map['counterparty'] = Variable<String>(counterparty);
     map['is_receivable'] = Variable<bool>(isReceivable);
-    map['amount_rial'] = Variable<int>(amountRial);
+    if (!nullToAbsent || amountRial != null) {
+      map['amount_rial'] = Variable<int>(amountRial);
+    }
+    if (!nullToAbsent || assetKind != null) {
+      map['asset_kind'] = Variable<String>(
+        $ObligationsTable.$converterassetKindn.toSql(assetKind),
+      );
+    }
+    if (!nullToAbsent || currencyCode != null) {
+      map['currency_code'] = Variable<String>(currencyCode);
+    }
+    if (!nullToAbsent || quantityMicros != null) {
+      map['quantity_micros'] = Variable<int>(quantityMicros);
+    }
+    if (!nullToAbsent || rateRial != null) {
+      map['rate_rial'] = Variable<int>(rateRial);
+    }
+    if (!nullToAbsent || rateDate != null) {
+      map['rate_date'] = Variable<DateTime>(rateDate);
+    }
+    map['is_market_rate'] = Variable<bool>(isMarketRate);
     if (!nullToAbsent || dueDate != null) {
       map['due_date'] = Variable<DateTime>(dueDate);
     }
@@ -7813,7 +7987,25 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
       id: Value(id),
       counterparty: Value(counterparty),
       isReceivable: Value(isReceivable),
-      amountRial: Value(amountRial),
+      amountRial: amountRial == null && nullToAbsent
+          ? const Value.absent()
+          : Value(amountRial),
+      assetKind: assetKind == null && nullToAbsent
+          ? const Value.absent()
+          : Value(assetKind),
+      currencyCode: currencyCode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(currencyCode),
+      quantityMicros: quantityMicros == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quantityMicros),
+      rateRial: rateRial == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rateRial),
+      rateDate: rateDate == null && nullToAbsent
+          ? const Value.absent()
+          : Value(rateDate),
+      isMarketRate: Value(isMarketRate),
       dueDate: dueDate == null && nullToAbsent
           ? const Value.absent()
           : Value(dueDate),
@@ -7831,7 +8023,15 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
       id: serializer.fromJson<String>(json['id']),
       counterparty: serializer.fromJson<String>(json['counterparty']),
       isReceivable: serializer.fromJson<bool>(json['isReceivable']),
-      amountRial: serializer.fromJson<int>(json['amountRial']),
+      amountRial: serializer.fromJson<int?>(json['amountRial']),
+      assetKind: $ObligationsTable.$converterassetKindn.fromJson(
+        serializer.fromJson<String?>(json['assetKind']),
+      ),
+      currencyCode: serializer.fromJson<String?>(json['currencyCode']),
+      quantityMicros: serializer.fromJson<int?>(json['quantityMicros']),
+      rateRial: serializer.fromJson<int?>(json['rateRial']),
+      rateDate: serializer.fromJson<DateTime?>(json['rateDate']),
+      isMarketRate: serializer.fromJson<bool>(json['isMarketRate']),
       dueDate: serializer.fromJson<DateTime?>(json['dueDate']),
       note: serializer.fromJson<String?>(json['note']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -7844,7 +8044,15 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
       'id': serializer.toJson<String>(id),
       'counterparty': serializer.toJson<String>(counterparty),
       'isReceivable': serializer.toJson<bool>(isReceivable),
-      'amountRial': serializer.toJson<int>(amountRial),
+      'amountRial': serializer.toJson<int?>(amountRial),
+      'assetKind': serializer.toJson<String?>(
+        $ObligationsTable.$converterassetKindn.toJson(assetKind),
+      ),
+      'currencyCode': serializer.toJson<String?>(currencyCode),
+      'quantityMicros': serializer.toJson<int?>(quantityMicros),
+      'rateRial': serializer.toJson<int?>(rateRial),
+      'rateDate': serializer.toJson<DateTime?>(rateDate),
+      'isMarketRate': serializer.toJson<bool>(isMarketRate),
       'dueDate': serializer.toJson<DateTime?>(dueDate),
       'note': serializer.toJson<String?>(note),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -7855,7 +8063,13 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
     String? id,
     String? counterparty,
     bool? isReceivable,
-    int? amountRial,
+    Value<int?> amountRial = const Value.absent(),
+    Value<AssetKind?> assetKind = const Value.absent(),
+    Value<String?> currencyCode = const Value.absent(),
+    Value<int?> quantityMicros = const Value.absent(),
+    Value<int?> rateRial = const Value.absent(),
+    Value<DateTime?> rateDate = const Value.absent(),
+    bool? isMarketRate,
     Value<DateTime?> dueDate = const Value.absent(),
     Value<String?> note = const Value.absent(),
     DateTime? createdAt,
@@ -7863,7 +8077,15 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
     id: id ?? this.id,
     counterparty: counterparty ?? this.counterparty,
     isReceivable: isReceivable ?? this.isReceivable,
-    amountRial: amountRial ?? this.amountRial,
+    amountRial: amountRial.present ? amountRial.value : this.amountRial,
+    assetKind: assetKind.present ? assetKind.value : this.assetKind,
+    currencyCode: currencyCode.present ? currencyCode.value : this.currencyCode,
+    quantityMicros: quantityMicros.present
+        ? quantityMicros.value
+        : this.quantityMicros,
+    rateRial: rateRial.present ? rateRial.value : this.rateRial,
+    rateDate: rateDate.present ? rateDate.value : this.rateDate,
+    isMarketRate: isMarketRate ?? this.isMarketRate,
     dueDate: dueDate.present ? dueDate.value : this.dueDate,
     note: note.present ? note.value : this.note,
     createdAt: createdAt ?? this.createdAt,
@@ -7880,6 +8102,18 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
       amountRial: data.amountRial.present
           ? data.amountRial.value
           : this.amountRial,
+      assetKind: data.assetKind.present ? data.assetKind.value : this.assetKind,
+      currencyCode: data.currencyCode.present
+          ? data.currencyCode.value
+          : this.currencyCode,
+      quantityMicros: data.quantityMicros.present
+          ? data.quantityMicros.value
+          : this.quantityMicros,
+      rateRial: data.rateRial.present ? data.rateRial.value : this.rateRial,
+      rateDate: data.rateDate.present ? data.rateDate.value : this.rateDate,
+      isMarketRate: data.isMarketRate.present
+          ? data.isMarketRate.value
+          : this.isMarketRate,
       dueDate: data.dueDate.present ? data.dueDate.value : this.dueDate,
       note: data.note.present ? data.note.value : this.note,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -7893,6 +8127,12 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
           ..write('counterparty: $counterparty, ')
           ..write('isReceivable: $isReceivable, ')
           ..write('amountRial: $amountRial, ')
+          ..write('assetKind: $assetKind, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('quantityMicros: $quantityMicros, ')
+          ..write('rateRial: $rateRial, ')
+          ..write('rateDate: $rateDate, ')
+          ..write('isMarketRate: $isMarketRate, ')
           ..write('dueDate: $dueDate, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt')
@@ -7906,6 +8146,12 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
     counterparty,
     isReceivable,
     amountRial,
+    assetKind,
+    currencyCode,
+    quantityMicros,
+    rateRial,
+    rateDate,
+    isMarketRate,
     dueDate,
     note,
     createdAt,
@@ -7918,6 +8164,12 @@ class ObligationRow extends DataClass implements Insertable<ObligationRow> {
           other.counterparty == this.counterparty &&
           other.isReceivable == this.isReceivable &&
           other.amountRial == this.amountRial &&
+          other.assetKind == this.assetKind &&
+          other.currencyCode == this.currencyCode &&
+          other.quantityMicros == this.quantityMicros &&
+          other.rateRial == this.rateRial &&
+          other.rateDate == this.rateDate &&
+          other.isMarketRate == this.isMarketRate &&
           other.dueDate == this.dueDate &&
           other.note == this.note &&
           other.createdAt == this.createdAt);
@@ -7927,7 +8179,13 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
   final Value<String> id;
   final Value<String> counterparty;
   final Value<bool> isReceivable;
-  final Value<int> amountRial;
+  final Value<int?> amountRial;
+  final Value<AssetKind?> assetKind;
+  final Value<String?> currencyCode;
+  final Value<int?> quantityMicros;
+  final Value<int?> rateRial;
+  final Value<DateTime?> rateDate;
+  final Value<bool> isMarketRate;
   final Value<DateTime?> dueDate;
   final Value<String?> note;
   final Value<DateTime> createdAt;
@@ -7937,6 +8195,12 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
     this.counterparty = const Value.absent(),
     this.isReceivable = const Value.absent(),
     this.amountRial = const Value.absent(),
+    this.assetKind = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.quantityMicros = const Value.absent(),
+    this.rateRial = const Value.absent(),
+    this.rateDate = const Value.absent(),
+    this.isMarketRate = const Value.absent(),
     this.dueDate = const Value.absent(),
     this.note = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -7946,7 +8210,13 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
     required String id,
     required String counterparty,
     required bool isReceivable,
-    required int amountRial,
+    this.amountRial = const Value.absent(),
+    this.assetKind = const Value.absent(),
+    this.currencyCode = const Value.absent(),
+    this.quantityMicros = const Value.absent(),
+    this.rateRial = const Value.absent(),
+    this.rateDate = const Value.absent(),
+    this.isMarketRate = const Value.absent(),
     this.dueDate = const Value.absent(),
     this.note = const Value.absent(),
     required DateTime createdAt,
@@ -7954,13 +8224,18 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
   }) : id = Value(id),
        counterparty = Value(counterparty),
        isReceivable = Value(isReceivable),
-       amountRial = Value(amountRial),
        createdAt = Value(createdAt);
   static Insertable<ObligationRow> custom({
     Expression<String>? id,
     Expression<String>? counterparty,
     Expression<bool>? isReceivable,
     Expression<int>? amountRial,
+    Expression<String>? assetKind,
+    Expression<String>? currencyCode,
+    Expression<int>? quantityMicros,
+    Expression<int>? rateRial,
+    Expression<DateTime>? rateDate,
+    Expression<bool>? isMarketRate,
     Expression<DateTime>? dueDate,
     Expression<String>? note,
     Expression<DateTime>? createdAt,
@@ -7971,6 +8246,12 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
       if (counterparty != null) 'counterparty': counterparty,
       if (isReceivable != null) 'is_receivable': isReceivable,
       if (amountRial != null) 'amount_rial': amountRial,
+      if (assetKind != null) 'asset_kind': assetKind,
+      if (currencyCode != null) 'currency_code': currencyCode,
+      if (quantityMicros != null) 'quantity_micros': quantityMicros,
+      if (rateRial != null) 'rate_rial': rateRial,
+      if (rateDate != null) 'rate_date': rateDate,
+      if (isMarketRate != null) 'is_market_rate': isMarketRate,
       if (dueDate != null) 'due_date': dueDate,
       if (note != null) 'note': note,
       if (createdAt != null) 'created_at': createdAt,
@@ -7982,7 +8263,13 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
     Value<String>? id,
     Value<String>? counterparty,
     Value<bool>? isReceivable,
-    Value<int>? amountRial,
+    Value<int?>? amountRial,
+    Value<AssetKind?>? assetKind,
+    Value<String?>? currencyCode,
+    Value<int?>? quantityMicros,
+    Value<int?>? rateRial,
+    Value<DateTime?>? rateDate,
+    Value<bool>? isMarketRate,
     Value<DateTime?>? dueDate,
     Value<String?>? note,
     Value<DateTime>? createdAt,
@@ -7993,6 +8280,12 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
       counterparty: counterparty ?? this.counterparty,
       isReceivable: isReceivable ?? this.isReceivable,
       amountRial: amountRial ?? this.amountRial,
+      assetKind: assetKind ?? this.assetKind,
+      currencyCode: currencyCode ?? this.currencyCode,
+      quantityMicros: quantityMicros ?? this.quantityMicros,
+      rateRial: rateRial ?? this.rateRial,
+      rateDate: rateDate ?? this.rateDate,
+      isMarketRate: isMarketRate ?? this.isMarketRate,
       dueDate: dueDate ?? this.dueDate,
       note: note ?? this.note,
       createdAt: createdAt ?? this.createdAt,
@@ -8014,6 +8307,26 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
     }
     if (amountRial.present) {
       map['amount_rial'] = Variable<int>(amountRial.value);
+    }
+    if (assetKind.present) {
+      map['asset_kind'] = Variable<String>(
+        $ObligationsTable.$converterassetKindn.toSql(assetKind.value),
+      );
+    }
+    if (currencyCode.present) {
+      map['currency_code'] = Variable<String>(currencyCode.value);
+    }
+    if (quantityMicros.present) {
+      map['quantity_micros'] = Variable<int>(quantityMicros.value);
+    }
+    if (rateRial.present) {
+      map['rate_rial'] = Variable<int>(rateRial.value);
+    }
+    if (rateDate.present) {
+      map['rate_date'] = Variable<DateTime>(rateDate.value);
+    }
+    if (isMarketRate.present) {
+      map['is_market_rate'] = Variable<bool>(isMarketRate.value);
     }
     if (dueDate.present) {
       map['due_date'] = Variable<DateTime>(dueDate.value);
@@ -8037,6 +8350,12 @@ class ObligationsCompanion extends UpdateCompanion<ObligationRow> {
           ..write('counterparty: $counterparty, ')
           ..write('isReceivable: $isReceivable, ')
           ..write('amountRial: $amountRial, ')
+          ..write('assetKind: $assetKind, ')
+          ..write('currencyCode: $currencyCode, ')
+          ..write('quantityMicros: $quantityMicros, ')
+          ..write('rateRial: $rateRial, ')
+          ..write('rateDate: $rateDate, ')
+          ..write('isMarketRate: $isMarketRate, ')
           ..write('dueDate: $dueDate, ')
           ..write('note: $note, ')
           ..write('createdAt: $createdAt, ')
@@ -8082,9 +8401,30 @@ class $ObligationPaymentsTable extends ObligationPayments
   late final GeneratedColumn<int> amountRial = GeneratedColumn<int>(
     'amount_rial',
     aliasedName,
-    false,
+    true,
     type: DriftSqlType.int,
-    requiredDuringInsert: true,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _quantityMicrosMeta = const VerificationMeta(
+    'quantityMicros',
+  );
+  @override
+  late final GeneratedColumn<int> quantityMicros = GeneratedColumn<int>(
+    'quantity_micros',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('payment'),
   );
   static const VerificationMeta _paidOnMeta = const VerificationMeta('paidOn');
   @override
@@ -8096,7 +8436,14 @@ class $ObligationPaymentsTable extends ObligationPayments
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [id, obligationId, amountRial, paidOn];
+  List<GeneratedColumn> get $columns => [
+    id,
+    obligationId,
+    amountRial,
+    quantityMicros,
+    kind,
+    paidOn,
+  ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -8130,8 +8477,21 @@ class $ObligationPaymentsTable extends ObligationPayments
         _amountRialMeta,
         amountRial.isAcceptableOrUnknown(data['amount_rial']!, _amountRialMeta),
       );
-    } else if (isInserting) {
-      context.missing(_amountRialMeta);
+    }
+    if (data.containsKey('quantity_micros')) {
+      context.handle(
+        _quantityMicrosMeta,
+        quantityMicros.isAcceptableOrUnknown(
+          data['quantity_micros']!,
+          _quantityMicrosMeta,
+        ),
+      );
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
     }
     if (data.containsKey('paid_on')) {
       context.handle(
@@ -8161,6 +8521,14 @@ class $ObligationPaymentsTable extends ObligationPayments
       amountRial: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}amount_rial'],
+      ),
+      quantityMicros: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}quantity_micros'],
+      ),
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
       )!,
       paidOn: attachedDatabase.typeMapping.read(
         DriftSqlType.dateTime,
@@ -8179,12 +8547,16 @@ class ObligationPaymentRow extends DataClass
     implements Insertable<ObligationPaymentRow> {
   final String id;
   final String obligationId;
-  final int amountRial;
+  final int? amountRial;
+  final int? quantityMicros;
+  final String kind;
   final DateTime paidOn;
   const ObligationPaymentRow({
     required this.id,
     required this.obligationId,
-    required this.amountRial,
+    this.amountRial,
+    this.quantityMicros,
+    required this.kind,
     required this.paidOn,
   });
   @override
@@ -8192,7 +8564,13 @@ class ObligationPaymentRow extends DataClass
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['obligation_id'] = Variable<String>(obligationId);
-    map['amount_rial'] = Variable<int>(amountRial);
+    if (!nullToAbsent || amountRial != null) {
+      map['amount_rial'] = Variable<int>(amountRial);
+    }
+    if (!nullToAbsent || quantityMicros != null) {
+      map['quantity_micros'] = Variable<int>(quantityMicros);
+    }
+    map['kind'] = Variable<String>(kind);
     map['paid_on'] = Variable<DateTime>(paidOn);
     return map;
   }
@@ -8201,7 +8579,13 @@ class ObligationPaymentRow extends DataClass
     return ObligationPaymentsCompanion(
       id: Value(id),
       obligationId: Value(obligationId),
-      amountRial: Value(amountRial),
+      amountRial: amountRial == null && nullToAbsent
+          ? const Value.absent()
+          : Value(amountRial),
+      quantityMicros: quantityMicros == null && nullToAbsent
+          ? const Value.absent()
+          : Value(quantityMicros),
+      kind: Value(kind),
       paidOn: Value(paidOn),
     );
   }
@@ -8214,7 +8598,9 @@ class ObligationPaymentRow extends DataClass
     return ObligationPaymentRow(
       id: serializer.fromJson<String>(json['id']),
       obligationId: serializer.fromJson<String>(json['obligationId']),
-      amountRial: serializer.fromJson<int>(json['amountRial']),
+      amountRial: serializer.fromJson<int?>(json['amountRial']),
+      quantityMicros: serializer.fromJson<int?>(json['quantityMicros']),
+      kind: serializer.fromJson<String>(json['kind']),
       paidOn: serializer.fromJson<DateTime>(json['paidOn']),
     );
   }
@@ -8224,7 +8610,9 @@ class ObligationPaymentRow extends DataClass
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'obligationId': serializer.toJson<String>(obligationId),
-      'amountRial': serializer.toJson<int>(amountRial),
+      'amountRial': serializer.toJson<int?>(amountRial),
+      'quantityMicros': serializer.toJson<int?>(quantityMicros),
+      'kind': serializer.toJson<String>(kind),
       'paidOn': serializer.toJson<DateTime>(paidOn),
     };
   }
@@ -8232,12 +8620,18 @@ class ObligationPaymentRow extends DataClass
   ObligationPaymentRow copyWith({
     String? id,
     String? obligationId,
-    int? amountRial,
+    Value<int?> amountRial = const Value.absent(),
+    Value<int?> quantityMicros = const Value.absent(),
+    String? kind,
     DateTime? paidOn,
   }) => ObligationPaymentRow(
     id: id ?? this.id,
     obligationId: obligationId ?? this.obligationId,
-    amountRial: amountRial ?? this.amountRial,
+    amountRial: amountRial.present ? amountRial.value : this.amountRial,
+    quantityMicros: quantityMicros.present
+        ? quantityMicros.value
+        : this.quantityMicros,
+    kind: kind ?? this.kind,
     paidOn: paidOn ?? this.paidOn,
   );
   ObligationPaymentRow copyWithCompanion(ObligationPaymentsCompanion data) {
@@ -8249,6 +8643,10 @@ class ObligationPaymentRow extends DataClass
       amountRial: data.amountRial.present
           ? data.amountRial.value
           : this.amountRial,
+      quantityMicros: data.quantityMicros.present
+          ? data.quantityMicros.value
+          : this.quantityMicros,
+      kind: data.kind.present ? data.kind.value : this.kind,
       paidOn: data.paidOn.present ? data.paidOn.value : this.paidOn,
     );
   }
@@ -8259,13 +8657,16 @@ class ObligationPaymentRow extends DataClass
           ..write('id: $id, ')
           ..write('obligationId: $obligationId, ')
           ..write('amountRial: $amountRial, ')
+          ..write('quantityMicros: $quantityMicros, ')
+          ..write('kind: $kind, ')
           ..write('paidOn: $paidOn')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, obligationId, amountRial, paidOn);
+  int get hashCode =>
+      Object.hash(id, obligationId, amountRial, quantityMicros, kind, paidOn);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -8273,6 +8674,8 @@ class ObligationPaymentRow extends DataClass
           other.id == this.id &&
           other.obligationId == this.obligationId &&
           other.amountRial == this.amountRial &&
+          other.quantityMicros == this.quantityMicros &&
+          other.kind == this.kind &&
           other.paidOn == this.paidOn);
 }
 
@@ -8280,30 +8683,37 @@ class ObligationPaymentsCompanion
     extends UpdateCompanion<ObligationPaymentRow> {
   final Value<String> id;
   final Value<String> obligationId;
-  final Value<int> amountRial;
+  final Value<int?> amountRial;
+  final Value<int?> quantityMicros;
+  final Value<String> kind;
   final Value<DateTime> paidOn;
   final Value<int> rowid;
   const ObligationPaymentsCompanion({
     this.id = const Value.absent(),
     this.obligationId = const Value.absent(),
     this.amountRial = const Value.absent(),
+    this.quantityMicros = const Value.absent(),
+    this.kind = const Value.absent(),
     this.paidOn = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ObligationPaymentsCompanion.insert({
     required String id,
     required String obligationId,
-    required int amountRial,
+    this.amountRial = const Value.absent(),
+    this.quantityMicros = const Value.absent(),
+    this.kind = const Value.absent(),
     required DateTime paidOn,
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        obligationId = Value(obligationId),
-       amountRial = Value(amountRial),
        paidOn = Value(paidOn);
   static Insertable<ObligationPaymentRow> custom({
     Expression<String>? id,
     Expression<String>? obligationId,
     Expression<int>? amountRial,
+    Expression<int>? quantityMicros,
+    Expression<String>? kind,
     Expression<DateTime>? paidOn,
     Expression<int>? rowid,
   }) {
@@ -8311,6 +8721,8 @@ class ObligationPaymentsCompanion
       if (id != null) 'id': id,
       if (obligationId != null) 'obligation_id': obligationId,
       if (amountRial != null) 'amount_rial': amountRial,
+      if (quantityMicros != null) 'quantity_micros': quantityMicros,
+      if (kind != null) 'kind': kind,
       if (paidOn != null) 'paid_on': paidOn,
       if (rowid != null) 'rowid': rowid,
     });
@@ -8319,7 +8731,9 @@ class ObligationPaymentsCompanion
   ObligationPaymentsCompanion copyWith({
     Value<String>? id,
     Value<String>? obligationId,
-    Value<int>? amountRial,
+    Value<int?>? amountRial,
+    Value<int?>? quantityMicros,
+    Value<String>? kind,
     Value<DateTime>? paidOn,
     Value<int>? rowid,
   }) {
@@ -8327,6 +8741,8 @@ class ObligationPaymentsCompanion
       id: id ?? this.id,
       obligationId: obligationId ?? this.obligationId,
       amountRial: amountRial ?? this.amountRial,
+      quantityMicros: quantityMicros ?? this.quantityMicros,
+      kind: kind ?? this.kind,
       paidOn: paidOn ?? this.paidOn,
       rowid: rowid ?? this.rowid,
     );
@@ -8344,6 +8760,12 @@ class ObligationPaymentsCompanion
     if (amountRial.present) {
       map['amount_rial'] = Variable<int>(amountRial.value);
     }
+    if (quantityMicros.present) {
+      map['quantity_micros'] = Variable<int>(quantityMicros.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
     if (paidOn.present) {
       map['paid_on'] = Variable<DateTime>(paidOn.value);
     }
@@ -8359,6 +8781,8 @@ class ObligationPaymentsCompanion
           ..write('id: $id, ')
           ..write('obligationId: $obligationId, ')
           ..write('amountRial: $amountRial, ')
+          ..write('quantityMicros: $quantityMicros, ')
+          ..write('kind: $kind, ')
           ..write('paidOn: $paidOn, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -15044,7 +15468,13 @@ typedef $$ObligationsTableCreateCompanionBuilder =
       required String id,
       required String counterparty,
       required bool isReceivable,
-      required int amountRial,
+      Value<int?> amountRial,
+      Value<AssetKind?> assetKind,
+      Value<String?> currencyCode,
+      Value<int?> quantityMicros,
+      Value<int?> rateRial,
+      Value<DateTime?> rateDate,
+      Value<bool> isMarketRate,
       Value<DateTime?> dueDate,
       Value<String?> note,
       required DateTime createdAt,
@@ -15055,7 +15485,13 @@ typedef $$ObligationsTableUpdateCompanionBuilder =
       Value<String> id,
       Value<String> counterparty,
       Value<bool> isReceivable,
-      Value<int> amountRial,
+      Value<int?> amountRial,
+      Value<AssetKind?> assetKind,
+      Value<String?> currencyCode,
+      Value<int?> quantityMicros,
+      Value<int?> rateRial,
+      Value<DateTime?> rateDate,
+      Value<bool> isMarketRate,
       Value<DateTime?> dueDate,
       Value<String?> note,
       Value<DateTime> createdAt,
@@ -15117,6 +15553,37 @@ class $$ObligationsTableFilterComposer
 
   ColumnFilters<int> get amountRial => $composableBuilder(
     column: $table.amountRial,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<AssetKind?, AssetKind, String> get assetKind =>
+      $composableBuilder(
+        column: $table.assetKind,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get rateRial => $composableBuilder(
+    column: $table.rateRial,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get rateDate => $composableBuilder(
+    column: $table.rateDate,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isMarketRate => $composableBuilder(
+    column: $table.isMarketRate,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -15190,6 +15657,36 @@ class $$ObligationsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get assetKind => $composableBuilder(
+    column: $table.assetKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get rateRial => $composableBuilder(
+    column: $table.rateRial,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get rateDate => $composableBuilder(
+    column: $table.rateDate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isMarketRate => $composableBuilder(
+    column: $table.isMarketRate,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get dueDate => $composableBuilder(
     column: $table.dueDate,
     builder: (column) => ColumnOrderings(column),
@@ -15230,6 +15727,30 @@ class $$ObligationsTableAnnotationComposer
 
   GeneratedColumn<int> get amountRial => $composableBuilder(
     column: $table.amountRial,
+    builder: (column) => column,
+  );
+
+  GeneratedColumnWithTypeConverter<AssetKind?, String> get assetKind =>
+      $composableBuilder(column: $table.assetKind, builder: (column) => column);
+
+  GeneratedColumn<String> get currencyCode => $composableBuilder(
+    column: $table.currencyCode,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get rateRial =>
+      $composableBuilder(column: $table.rateRial, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get rateDate =>
+      $composableBuilder(column: $table.rateDate, builder: (column) => column);
+
+  GeneratedColumn<bool> get isMarketRate => $composableBuilder(
+    column: $table.isMarketRate,
     builder: (column) => column,
   );
 
@@ -15300,7 +15821,13 @@ class $$ObligationsTableTableManager
                 Value<String> id = const Value.absent(),
                 Value<String> counterparty = const Value.absent(),
                 Value<bool> isReceivable = const Value.absent(),
-                Value<int> amountRial = const Value.absent(),
+                Value<int?> amountRial = const Value.absent(),
+                Value<AssetKind?> assetKind = const Value.absent(),
+                Value<String?> currencyCode = const Value.absent(),
+                Value<int?> quantityMicros = const Value.absent(),
+                Value<int?> rateRial = const Value.absent(),
+                Value<DateTime?> rateDate = const Value.absent(),
+                Value<bool> isMarketRate = const Value.absent(),
                 Value<DateTime?> dueDate = const Value.absent(),
                 Value<String?> note = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
@@ -15310,6 +15837,12 @@ class $$ObligationsTableTableManager
                 counterparty: counterparty,
                 isReceivable: isReceivable,
                 amountRial: amountRial,
+                assetKind: assetKind,
+                currencyCode: currencyCode,
+                quantityMicros: quantityMicros,
+                rateRial: rateRial,
+                rateDate: rateDate,
+                isMarketRate: isMarketRate,
                 dueDate: dueDate,
                 note: note,
                 createdAt: createdAt,
@@ -15320,7 +15853,13 @@ class $$ObligationsTableTableManager
                 required String id,
                 required String counterparty,
                 required bool isReceivable,
-                required int amountRial,
+                Value<int?> amountRial = const Value.absent(),
+                Value<AssetKind?> assetKind = const Value.absent(),
+                Value<String?> currencyCode = const Value.absent(),
+                Value<int?> quantityMicros = const Value.absent(),
+                Value<int?> rateRial = const Value.absent(),
+                Value<DateTime?> rateDate = const Value.absent(),
+                Value<bool> isMarketRate = const Value.absent(),
                 Value<DateTime?> dueDate = const Value.absent(),
                 Value<String?> note = const Value.absent(),
                 required DateTime createdAt,
@@ -15330,6 +15869,12 @@ class $$ObligationsTableTableManager
                 counterparty: counterparty,
                 isReceivable: isReceivable,
                 amountRial: amountRial,
+                assetKind: assetKind,
+                currencyCode: currencyCode,
+                quantityMicros: quantityMicros,
+                rateRial: rateRial,
+                rateDate: rateDate,
+                isMarketRate: isMarketRate,
                 dueDate: dueDate,
                 note: note,
                 createdAt: createdAt,
@@ -15398,7 +15943,9 @@ typedef $$ObligationPaymentsTableCreateCompanionBuilder =
     ObligationPaymentsCompanion Function({
       required String id,
       required String obligationId,
-      required int amountRial,
+      Value<int?> amountRial,
+      Value<int?> quantityMicros,
+      Value<String> kind,
       required DateTime paidOn,
       Value<int> rowid,
     });
@@ -15406,7 +15953,9 @@ typedef $$ObligationPaymentsTableUpdateCompanionBuilder =
     ObligationPaymentsCompanion Function({
       Value<String> id,
       Value<String> obligationId,
-      Value<int> amountRial,
+      Value<int?> amountRial,
+      Value<int?> quantityMicros,
+      Value<String> kind,
       Value<DateTime> paidOn,
       Value<int> rowid,
     });
@@ -15462,6 +16011,16 @@ class $$ObligationPaymentsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<DateTime> get paidOn => $composableBuilder(
     column: $table.paidOn,
     builder: (column) => ColumnFilters(column),
@@ -15510,6 +16069,16 @@ class $$ObligationPaymentsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<DateTime> get paidOn => $composableBuilder(
     column: $table.paidOn,
     builder: (column) => ColumnOrderings(column),
@@ -15555,6 +16124,14 @@ class $$ObligationPaymentsTableAnnotationComposer
     column: $table.amountRial,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get quantityMicros => $composableBuilder(
+    column: $table.quantityMicros,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
 
   GeneratedColumn<DateTime> get paidOn =>
       $composableBuilder(column: $table.paidOn, builder: (column) => column);
@@ -15618,13 +16195,17 @@ class $$ObligationPaymentsTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> obligationId = const Value.absent(),
-                Value<int> amountRial = const Value.absent(),
+                Value<int?> amountRial = const Value.absent(),
+                Value<int?> quantityMicros = const Value.absent(),
+                Value<String> kind = const Value.absent(),
                 Value<DateTime> paidOn = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ObligationPaymentsCompanion(
                 id: id,
                 obligationId: obligationId,
                 amountRial: amountRial,
+                quantityMicros: quantityMicros,
+                kind: kind,
                 paidOn: paidOn,
                 rowid: rowid,
               ),
@@ -15632,13 +16213,17 @@ class $$ObligationPaymentsTableTableManager
               ({
                 required String id,
                 required String obligationId,
-                required int amountRial,
+                Value<int?> amountRial = const Value.absent(),
+                Value<int?> quantityMicros = const Value.absent(),
+                Value<String> kind = const Value.absent(),
                 required DateTime paidOn,
                 Value<int> rowid = const Value.absent(),
               }) => ObligationPaymentsCompanion.insert(
                 id: id,
                 obligationId: obligationId,
                 amountRial: amountRial,
+                quantityMicros: quantityMicros,
+                kind: kind,
                 paidOn: paidOn,
                 rowid: rowid,
               ),

@@ -13,6 +13,7 @@ import '../../chat/domain/drafts.dart';
 import '../../chat/presentation/draft_editor.dart';
 import '../data/sms_inbox.dart';
 import '../data/sms_review_repository.dart';
+import 'sms_auto_suggest_action.dart';
 import 'sms_controller.dart';
 
 class SmsReviewScreen extends ConsumerStatefulWidget {
@@ -24,6 +25,7 @@ class SmsReviewScreen extends ConsumerStatefulWidget {
 
 class _SmsReviewScreenState extends ConsumerState<SmsReviewScreen> {
   bool _busy = false;
+  String? _suggestingId;
 
   Future<void> _run(Future<void> Function() work) async {
     if (_busy) return;
@@ -38,6 +40,16 @@ class _SmsReviewScreenState extends ConsumerState<SmsReviewScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _autoSuggest(SmsSuggestionRow row) async {
+    if (_suggestingId != null) return;
+    setState(() => _suggestingId = row.id);
+    try {
+      await runSmsAutoSuggestion(context, ref, row);
+    } finally {
+      if (mounted) setState(() => _suggestingId = null);
     }
   }
 
@@ -197,15 +209,23 @@ class _SmsReviewScreenState extends ConsumerState<SmsReviewScreen> {
                   row: row,
                   onShowSource: state.enabled ? () => _showSource(row) : null,
                   ready: ready.contains(row.id),
-                  onConfirm: _busy
+                  suggesting: _suggestingId == row.id,
+                  onConfirm: _busy || _suggestingId != null
                       ? null
                       : () => _run(
                           () => ref
                               .read(smsReviewRepositoryProvider)
                               .confirm(row.id),
                         ),
-                  onEdit: _busy ? null : () => _edit(row),
-                  onDismiss: _busy ? null : () => _dismiss(row),
+                  onEdit: _busy || _suggestingId != null
+                      ? null
+                      : () => _edit(row),
+                  onDismiss: _busy || _suggestingId != null
+                      ? null
+                      : () => _dismiss(row),
+                  onAutoSuggest: _busy || _suggestingId != null
+                      ? null
+                      : () => _autoSuggest(row),
                 ),
               );
             }
@@ -311,18 +331,22 @@ class _ReviewCard extends StatelessWidget {
   const _ReviewCard({
     required this.row,
     required this.ready,
+    required this.suggesting,
     required this.onConfirm,
     required this.onEdit,
     required this.onDismiss,
     required this.onShowSource,
+    required this.onAutoSuggest,
   });
 
   final SmsSuggestionRow row;
   final bool ready;
+  final bool suggesting;
   final VoidCallback? onConfirm;
   final VoidCallback? onEdit;
   final VoidCallback? onDismiss;
   final VoidCallback? onShowSource;
+  final VoidCallback? onAutoSuggest;
 
   @override
   Widget build(BuildContext context) {
@@ -375,6 +399,17 @@ class _ReviewCard extends StatelessWidget {
               OutlinedButton(
                 onPressed: onEdit,
                 child: const Text('ویرایش و تأیید'),
+              ),
+              OutlinedButton.icon(
+                onPressed: onAutoSuggest,
+                icon: suggesting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(LucideIcons.sparkles, size: 16),
+                label: Text(suggesting ? 'در حال پیشنهاد…' : 'پیشنهاد خودکار'),
               ),
               TextButton(onPressed: onDismiss, child: const Text('رد کردن')),
             ],

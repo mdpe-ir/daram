@@ -16,6 +16,7 @@ import '../../ai/domain/ai_log.dart';
 import '../../ai/domain/settings_change.dart';
 import '../../settings/domain/app_settings.dart';
 import '../../sms/data/sms_review_repository.dart';
+import '../data/chat_context_prompt.dart';
 import '../data/chat_repository.dart';
 import '../data/sms_focus_prompt.dart';
 import '../domain/chat_models.dart';
@@ -32,6 +33,8 @@ class ChatUiState {
     this.loading = false,
     this.streaming = false,
     this.streamingText = '',
+    this.streamingThinking = '',
+    this.streamingStatus,
     this.searchQuery = '',
     this.replyTo,
     this.error,
@@ -45,6 +48,8 @@ class ChatUiState {
   final bool loading;
   final bool streaming;
   final String streamingText;
+  final String streamingThinking;
+  final String? streamingStatus;
   final String searchQuery;
 
   /// Message the user chose to reply to, shown above the composer.
@@ -93,6 +98,8 @@ class ChatUiState {
     bool? loading,
     bool? streaming,
     String? streamingText,
+    String? streamingThinking,
+    String? streamingStatus,
     String? searchQuery,
     ChatMessage? replyTo,
     String? error,
@@ -101,6 +108,7 @@ class ChatUiState {
     bool clearConfigError = false,
     bool clearActiveSession = false,
     bool clearReplyTo = false,
+    bool clearStreamingStatus = false,
   }) {
     return ChatUiState(
       sessions: sessions ?? this.sessions,
@@ -112,6 +120,10 @@ class ChatUiState {
       loading: loading ?? this.loading,
       streaming: streaming ?? this.streaming,
       streamingText: streamingText ?? this.streamingText,
+      streamingThinking: streamingThinking ?? this.streamingThinking,
+      streamingStatus: clearStreamingStatus
+          ? null
+          : (streamingStatus ?? this.streamingStatus),
       searchQuery: searchQuery ?? this.searchQuery,
       replyTo: clearReplyTo ? null : (replyTo ?? this.replyTo),
       error: clearError ? null : (error ?? this.error),
@@ -128,12 +140,18 @@ final chatControllerProvider = NotifierProvider<ChatController, ChatUiState>(
 class ChatController extends Notifier<ChatUiState> {
   StreamSubscription<ChatRunEvent>? _subscription;
   final StringBuffer _buffer = StringBuffer();
+  final StringBuffer _thinkingBuffer = StringBuffer();
   bool _initialized = false;
   bool _finishHandled = false;
   String? _activeRunSessionId;
   bool _stopped = false;
 
   ChatRepository get _chat => ref.read(chatRepositoryProvider);
+
+  SmsReviewRepository get _smsRepository => SmsReviewRepository(
+    ref.read(databaseProvider),
+    ref.read(transactionRepositoryProvider),
+  );
 
   AILogStore get _logs => ref.read(aiLogStoreProvider);
 
@@ -256,6 +274,35 @@ class ChatController extends Notifier<ChatUiState> {
     try {
       final smsRows = await _smsFocusRows(smsFocus);
       final smsLabel = _smsFocusLabel(smsFocus, smsRows);
+      final currency = _settings.currencyUnit;
+      String? replyToContext;
+      String? smsFocusContext;
+      if (quoted != null || smsFocus.hasContent) {
+        final contextIds = await _contextIdSets();
+        if (quoted != null) {
+          final actions = await _chat.pendingActionsForMessage(quoted.id);
+          final quotedSmsRows = await _smsRowsForIds(
+            _smsSuggestionIdsOf(quoted),
+          );
+          replyToContext = buildReplyTargetContext(
+            target: quoted,
+            actions: actions,
+            smsRows: quotedSmsRows,
+            accountIds: contextIds.accountIds,
+            categoryIds: contextIds.categoryIds,
+            currency: currency,
+          );
+        }
+        if (smsFocus.hasContent) {
+          smsFocusContext = buildSmsFocusSnapshot(
+            rows: smsRows,
+            ids: _smsFocusIds(smsFocus),
+            accountIds: contextIds.accountIds,
+            categoryIds: contextIds.categoryIds,
+            currency: currency,
+          );
+        }
+      }
       final userMessage = await _chat.addMessage(
         sessionId: session.id,
         role: ChatRole.user,
@@ -268,6 +315,8 @@ class ChatController extends Notifier<ChatUiState> {
             'smsSelection': smsFocus.selectedIds.toList(),
           if (quoted != null) 'replyToId': quoted.id,
           if (quoted != null) 'replyToPreview': _previewOf(quoted),
+          'replyToContext': ?replyToContext,
+          'smsFocusContext': ?smsFocusContext,
         },
       );
       state = state.copyWith(
@@ -295,6 +344,7 @@ class ChatController extends Notifier<ChatUiState> {
         smsFocus: smsFocus,
         smsRows: smsRows,
         replyTo: quoted,
+        replyContext: replyToContext,
       );
     } on Object {
       state = state.copyWith(error: 'ثبت پیام ممکن نشد.');
@@ -315,11 +365,39 @@ class ChatController extends Notifier<ChatUiState> {
       for (final message in messages.skip(lastUserIndex + 1)) {
         await _chat.deleteMessage(message.id);
       }
+      final history = messages.take(lastUserIndex).toList();
+      final smsReplyTo = userMessage.metadata['smsReplyTo'];
+      final smsSelection = userMessage.metadata['smsSelection'];
+      final smsFocus = SmsChatFocus(
+        replyToId: smsReplyTo is String && smsReplyTo.isNotEmpty
+            ? smsReplyTo
+            : null,
+        selectedIds: smsSelection is List
+            ? smsSelection
+                  .map((item) => '$item')
+                  .where((id) => id.isNotEmpty)
+                  .toSet()
+            : const <String>{},
+      );
+      final smsRows = await _smsFocusRows(smsFocus);
+      final replyToId = userMessage.metadata['replyToId'];
+      final replyTo = replyToId is String
+          ? history.firstWhereOrNull((message) => message.id == replyToId)
+          : null;
+      final storedReplyContext = userMessage.metadata['replyToContext'];
+      final replyContext =
+          storedReplyContext is String && storedReplyContext.trim().isNotEmpty
+          ? storedReplyContext
+          : null;
       await _loadSession(session.id);
       await _run(
         userText: userMessage.content,
-        history: messages.take(lastUserIndex).toList(),
+        history: history,
         sessionId: session.id,
+        smsFocus: smsFocus,
+        smsRows: smsRows,
+        replyTo: replyTo,
+        replyContext: replyContext,
       );
     } on Object {
       state = state.copyWith(error: 'تولید دوباره پاسخ ممکن نشد.');
@@ -334,15 +412,24 @@ class ChatController extends Notifier<ChatUiState> {
     _subscription = null;
     final sessionId = _activeRunSessionId;
     final partial = _buffer.toString().trim();
-    if (sessionId != null && partial.isNotEmpty) {
+    final thinking = _thinkingBuffer.toString().trim();
+    if (sessionId != null && (partial.isNotEmpty || thinking.isNotEmpty)) {
       await _chat.addMessage(
         sessionId: sessionId,
         role: ChatRole.assistant,
-        content: '$partial\n\n_(پاسخ متوقف شد.)_',
+        content: partial.isEmpty
+            ? '_(پاسخ متوقف شد.)_'
+            : '$partial\n\n_(پاسخ متوقف شد.)_',
         type: ChatMessageType.text,
+        metadata: {if (thinking.isNotEmpty) 'thinking': thinking},
       );
     }
-    state = state.copyWith(streaming: false, streamingText: '');
+    state = state.copyWith(
+      streaming: false,
+      streamingText: '',
+      streamingThinking: '',
+      clearStreamingStatus: true,
+    );
     if (sessionId != null) await _loadSession(sessionId);
   }
 
@@ -353,14 +440,18 @@ class ChatController extends Notifier<ChatUiState> {
     SmsChatFocus smsFocus = const SmsChatFocus(),
     List<SmsSuggestionRow> smsRows = const [],
     ChatMessage? replyTo,
+    String? replyContext,
   }) async {
     _buffer.clear();
+    _thinkingBuffer.clear();
     _finishHandled = false;
     _stopped = false;
     _activeRunSessionId = sessionId;
     state = state.copyWith(
       streaming: true,
       streamingText: '',
+      streamingThinking: '',
+      clearStreamingStatus: true,
       error: null,
       clearError: true,
       configError: null,
@@ -416,27 +507,40 @@ class ChatController extends Notifier<ChatUiState> {
           recentOperations: recentOperations,
           recentTransactions: recentTransactions,
           replyTo: replyTo,
+          replyContext: replyContext,
           tools: toolRegistry.definitions,
           toolMode: settings.aiConfig.toolMode,
         ),
       );
+      final accountIds = {for (final item in accounts) item.account.id};
+      final categoryIds = {for (final category in categories) category.id};
       final focusPrompt = buildSmsFocusPrompt(
         focus: smsFocus,
         rows: smsRows,
-        accountIds: {for (final item in accounts) item.account.id},
-        categoryIds: {for (final category in categories) category.id},
+        accountIds: accountIds,
+        categoryIds: categoryIds,
         currency: settings.currencyUnit,
       );
       final systemPrompt = focusPrompt.isEmpty
           ? prompt
           : '$prompt\n\n$focusPrompt';
+      final effectiveUserMessage = buildUserMessageWithContext(
+        userText: userText,
+        smsFocus: smsFocus,
+        smsRows: smsRows,
+        accountIds: accountIds,
+        categoryIds: categoryIds,
+        currency: settings.currencyUnit,
+        replyTo: replyTo,
+        replyContext: replyContext,
+      );
 
       _subscription = service
           .run(
             config: settings.aiConfig,
             systemPrompt: systemPrompt,
             history: history,
-            userMessage: userText,
+            userMessage: effectiveUserMessage,
             sessionId: sessionId,
             defaultCurrency: settings.currencyUnit,
           )
@@ -445,7 +549,18 @@ class ChatController extends Notifier<ChatUiState> {
               switch (event) {
                 case ChatRunText(:final text):
                   _buffer.write(text);
-                  state = state.copyWith(streamingText: _buffer.toString());
+                  state = state.copyWith(
+                    streamingText: _buffer.toString(),
+                    clearStreamingStatus: true,
+                  );
+                case ChatRunThinking(:final text):
+                  _thinkingBuffer.write(text);
+                  state = state.copyWith(
+                    streamingThinking: _thinkingBuffer.toString(),
+                    clearStreamingStatus: true,
+                  );
+                case ChatRunStatus(:final label):
+                  state = state.copyWith(streamingStatus: label);
                 case ChatRunCompleted():
                   unawaited(_completeRun(event, sessionId));
                 case ChatRunFailed(:final message):
@@ -495,6 +610,9 @@ class ChatController extends Notifier<ChatUiState> {
     _finishHandled = true;
 
     final text = event.text.trim();
+    final thinking = event.thinking.trim().isNotEmpty
+        ? event.thinking.trim()
+        : _thinkingBuffer.toString().trim();
     final actions = event.actions;
     final reports = event.reports;
     final smsIds = event.smsSuggestionIds;
@@ -514,6 +632,10 @@ class ChatController extends Notifier<ChatUiState> {
         : 'پاسخی دریافت نشد. یک بار دیگر تلاش کن.';
 
     try {
+      final pendingActionSummaries = [
+        for (final action in actions) formatPendingActionContextLine(action),
+      ];
+      final smsSuggestionSummaries = await _smsSuggestionSummaries(smsIds);
       await _chat.addAssistantReply(
         sessionId: sessionId,
         actions: actions,
@@ -524,13 +646,23 @@ class ChatController extends Notifier<ChatUiState> {
             ? ChatMessageType.report
             : ChatMessageType.text,
         metadata: {
+          if (thinking.isNotEmpty) 'thinking': thinking,
           if (actions.isNotEmpty)
             'pendingActionIds': actions.map((action) => action.id).toList(),
+          if (pendingActionSummaries.isNotEmpty)
+            'pendingActionSummaries': pendingActionSummaries,
           if (reports.isNotEmpty) 'reports': reports,
           if (smsIds.isNotEmpty) 'smsSuggestionIds': smsIds,
+          if (smsSuggestionSummaries.isNotEmpty)
+            'smsSuggestionSummaries': smsSuggestionSummaries,
         },
       );
-      state = state.copyWith(streaming: false, streamingText: '');
+      state = state.copyWith(
+        streaming: false,
+        streamingText: '',
+        streamingThinking: '',
+        clearStreamingStatus: true,
+      );
       await _loadSession(sessionId);
       await _reloadSessions();
     } on Object catch (error) {
@@ -544,6 +676,8 @@ class ChatController extends Notifier<ChatUiState> {
       state = state.copyWith(
         streaming: false,
         streamingText: '',
+        streamingThinking: '',
+        clearStreamingStatus: true,
         error: 'ذخیره پاسخ دستیار ممکن نشد.',
       );
     }
@@ -570,6 +704,8 @@ class ChatController extends Notifier<ChatUiState> {
       state = state.copyWith(
         streaming: false,
         streamingText: '',
+        streamingThinking: '',
+        clearStreamingStatus: true,
         error: message,
       );
       await _loadSession(sessionId);
@@ -577,6 +713,8 @@ class ChatController extends Notifier<ChatUiState> {
       state = state.copyWith(
         streaming: false,
         streamingText: '',
+        streamingThinking: '',
+        clearStreamingStatus: true,
         error: message,
       );
     }
@@ -668,20 +806,69 @@ class ChatController extends Notifier<ChatUiState> {
 
   Future<List<SmsSuggestionRow>> _smsFocusRows(SmsChatFocus focus) async {
     if (!focus.hasContent) return const [];
-    final ids = <String>{
-      ...focus.selectedIds,
-      if (focus.replyToId != null) focus.replyToId!,
-    };
-    final repository = SmsReviewRepository(
-      ref.read(databaseProvider),
-      ref.read(transactionRepositoryProvider),
-    );
+    return _smsRowsForIds(_smsFocusIds(focus));
+  }
+
+  List<String> _smsFocusIds(SmsChatFocus focus) => [
+    ?focus.replyToId,
+    if (!focus.hasReply) ...focus.selectedIds,
+  ];
+
+  Future<List<SmsSuggestionRow>> _smsRowsForIds(List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final repository = _smsRepository;
     final rows = <SmsSuggestionRow>[];
     for (final id in ids) {
       final row = await repository.find(id);
       if (row != null) rows.add(row);
     }
     return rows;
+  }
+
+  List<String> _smsSuggestionIdsOf(ChatMessage message) {
+    final raw = message.metadata['smsSuggestionIds'];
+    if (raw is! List) return const <String>[];
+    return raw
+        .map((item) => '$item')
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<({Set<String> accountIds, Set<String> categoryIds})>
+  _contextIdSets() async {
+    final accounts = await ref.read(accountRepositoryProvider).list();
+    final categories = await ref.read(categoryRepositoryProvider).list();
+    return (
+      accountIds: {for (final account in accounts) account.id},
+      categoryIds: {for (final category in categories) category.id},
+    );
+  }
+
+  Future<List<String>> _smsSuggestionSummaries(List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final repository = _smsRepository;
+    final found = <String, SmsSuggestionRow>{};
+    for (final id in ids) {
+      final row = await repository.find(id);
+      if (row != null) found[id] = row;
+    }
+    final contextIds = await _contextIdSets();
+    final currency = _settings.currencyUnit;
+    final summaries = <String>[];
+    for (final id in ids) {
+      final row = found[id];
+      summaries.add(
+        row == null
+            ? '- suggestion_id: `$id` | جزئیات در دسترس نیست'
+            : formatSmsContextRow(
+                row: row,
+                accountIds: contextIds.accountIds,
+                categoryIds: contextIds.categoryIds,
+                currency: currency,
+              ),
+      );
+    }
+    return summaries;
   }
 
   String? _smsFocusLabel(SmsChatFocus focus, List<SmsSuggestionRow> rows) {

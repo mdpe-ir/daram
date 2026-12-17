@@ -34,6 +34,7 @@ class PromptContext {
     this.recentOperations = const <FinancialOperation>[],
     this.recentTransactions = const <TransactionRecord>[],
     this.replyTo,
+    this.replyContext,
     this.tools = const <ToolDefinition>[],
     this.toolMode = AIToolMode.native,
   });
@@ -61,6 +62,10 @@ class PromptContext {
 
   /// The message the user is replying to, when they quoted one.
   final ChatMessage? replyTo;
+
+  /// Structured snapshot of the replied message (its drafts, SMS cards and
+  /// reports) stored with the user message. Takes precedence over [replyTo].
+  final String? replyContext;
 
   /// Bundled tool definitions, so the model knows every tool by name even when
   /// the provider does not support native tool calling.
@@ -173,9 +178,22 @@ class PromptBuilder {
         ? '  (طلب یا بدهی ثبت نشده است.)'
         : context.obligations
               .map((item) {
+                final due = item.dueDate == null
+                    ? '—'
+                    : JalaliText(persianDigits: false).date(item.dueDate!);
+                if (item.isAsset) {
+                  final remQty = item.remainingQuantity?.decimal ?? '0';
+                  final est = item.remainingEstimatedRial;
+                  return '  - ${item.counterparty} | ${item.isReceivable ? 'طلب' : 'بدهی'} (${item.assetKind!.label}) '
+                      '| مقدار: ${item.quantity?.decimal ?? '0'} ${item.unitLabel} '
+                      '| مانده: $remQty ${item.unitLabel} '
+                      '| ارزش تخمینی مانده: ${est == null ? 'بدون نرخ' : money.format(est)} '
+                      '| سررسید: $due '
+                      '| شناسه: ${item.id}';
+                }
                 return '  - ${item.counterparty} | ${item.isReceivable ? 'طلب' : 'بدهی'} '
                     '| مبلغ: ${money.format(item.amount)} | مانده: ${money.format(item.remaining)} '
-                    '| سررسید: ${item.dueDate == null ? '—' : JalaliText(persianDigits: false).date(item.dueDate!)} '
+                    '| سررسید: $due '
                     '| شناسه: ${item.id}';
               })
               .join('\n');
@@ -217,10 +235,17 @@ class PromptBuilder {
               .join('\n');
 
     final reply = context.replyTo;
-    final replyText = reply == null
-        ? '  (کاربر به پیام مشخصی پاسخ نداده است.)'
-        : '  کاربر به این پیام ${reply.isUser ? 'خودش' : 'دستیار'} پاسخ داده است:\n'
-              '  «${_truncate(reply.content, 700)}»';
+    final replyContext = context.replyContext?.trim();
+    final String replyText;
+    if (replyContext != null && replyContext.isNotEmpty) {
+      replyText = '  کانتکست پیام مرجع:\n$replyContext';
+    } else if (reply == null) {
+      replyText = '  (کاربر به پیام مشخصی پاسخ نداده است.)';
+    } else {
+      replyText =
+          '  کاربر به این پیام ${reply.isUser ? 'خودش' : 'دستیار'} پاسخ داده است:\n'
+          '  «${_truncate(reply.content, 700)}»';
+    }
 
     final todayText = today.toIso();
 

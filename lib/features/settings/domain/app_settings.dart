@@ -13,6 +13,7 @@ final class AppSettings {
     required this.onboardingComplete,
     required this.aiConfig,
     required this.hasApiKey,
+    this.marketRefreshMinutes = defaultMarketRefreshMinutes,
   });
 
   const AppSettings.defaults()
@@ -26,13 +27,20 @@ final class AppSettings {
         model: 'gpt-4o-mini',
         apiKey: '',
       ),
-      hasApiKey = false;
+      hasApiKey = false,
+      marketRefreshMinutes = defaultMarketRefreshMinutes;
+
+  static const int defaultMarketRefreshMinutes = 15;
 
   final ThemeMode themeMode;
   final CurrencyUnit currencyUnit;
   final bool persianDigits;
   final bool onboardingComplete;
   final AIConfig aiConfig;
+
+  /// Auto-refresh interval in minutes for market-linked asset/obligation rates.
+  /// `0` disables automatic background refreshes (manual refresh only).
+  final int marketRefreshMinutes;
 
   /// Whether a key is present in secure storage.
   final bool hasApiKey;
@@ -46,6 +54,7 @@ final class AppSettings {
     bool? onboardingComplete,
     AIConfig? aiConfig,
     bool? hasApiKey,
+    int? marketRefreshMinutes,
   }) => AppSettings(
     themeMode: themeMode ?? this.themeMode,
     currencyUnit: currencyUnit ?? this.currencyUnit,
@@ -53,5 +62,6 @@ final class AppSettings {
     onboardingComplete: onboardingComplete ?? this.onboardingComplete,
     aiConfig: aiConfig ?? this.aiConfig,
     hasApiKey: hasApiKey ?? this.hasApiKey,
+    marketRefreshMinutes: marketRefreshMinutes ?? this.marketRefreshMinutes,
   );
 }

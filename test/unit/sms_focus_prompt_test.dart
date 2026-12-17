@@ -1,8 +1,10 @@
 import 'dart:convert';
 
+import 'package:daram/core/domain/enums.dart';
 import 'package:daram/core/money/currency.dart';
 import 'package:daram/data/database/app_database.dart';
 import 'package:daram/features/chat/data/sms_focus_prompt.dart';
+import 'package:daram/features/chat/domain/chat_models.dart';
 import 'package:daram/features/chat/domain/sms_chat_focus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -100,5 +102,148 @@ void main() {
     );
     expect(prompt, contains('دیگر در دسترس نیستند'));
     expect(prompt, contains('هیچ ابزاری صدا نزن'));
+  });
+
+  test('partial selection lists missing ids in hidden prompt and user message', () {
+    final prompt = buildSmsFocusPrompt(
+      focus: const SmsChatFocus(selectedIds: {'sms-1', 'sms-missing'}),
+      rows: [_row(id: 'sms-1')],
+      accountIds: const {'acc-1'},
+      categoryIds: const {'cat_food'},
+      currency: CurrencyUnit.toman,
+    );
+    expect(prompt, contains('2 پیشنهاد پیامکی'));
+    expect(prompt, contains('sms-1'));
+    expect(prompt, contains('sms-missing'));
+    expect(prompt, contains('در دسترس نیست'));
+
+    final text = buildUserMessageWithContext(
+      userText: 'تأییدش کن',
+      smsFocus: const SmsChatFocus(selectedIds: {'sms-1', 'sms-missing'}),
+      smsRows: [_row(id: 'sms-1')],
+      accountIds: const {'acc-1'},
+      categoryIds: const {'cat_food'},
+      currency: CurrencyUnit.toman,
+    );
+    expect(text, contains('2 پیشنهاد پیامکی'));
+    expect(text, contains('sms-1'));
+    expect(text, contains('sms-missing'));
+    expect(text, contains('در دسترس نیست'));
+  });
+
+  test('user message context embeds replied SMS details and template', () {
+    final text = buildUserMessageWithContext(
+      userText: 'این هزینه چی بود؟',
+      smsFocus: const SmsChatFocus(replyToId: 'sms-1'),
+      smsRows: [_row(id: 'sms-1')],
+      accountIds: const {'acc-1'},
+      categoryIds: const {'cat_food'},
+      currency: CurrencyUnit.toman,
+    );
+
+    expect(text, contains('sms-1'));
+    expect(text, contains('پارکینگ'));
+    expect(text, contains('200,000 تومان'));
+    expect(text, contains('الگوی پیامک: برداشت: [n0] ریال'));
+    expect(text, contains('این هزینه چی بود؟'));
+  });
+
+  test('formatSmsContextRow exposes the shared suggestion details', () {
+    final formatted = formatSmsContextRow(
+      row: _row(id: 'sms-1'),
+      accountIds: const {'acc-1'},
+      categoryIds: const {'cat_food'},
+      currency: CurrencyUnit.toman,
+    );
+
+    expect(formatted, contains('suggestion_id: `sms-1`'));
+    expect(formatted, contains('200,000 تومان'));
+    expect(formatted, contains('2026-11-06'));
+    expect(formatted, contains('15 آبان 1405'));
+    expect(formatted, contains('الگوی پیامک: برداشت: [n0] ریال'));
+    expect(formatted, contains('وضعیت: در انتظار تأیید'));
+    expect(formatted, contains('آماده تأیید: بله'));
+  });
+
+  test('user message context includes quoted chat message when replying', () {
+    final replyTo = ChatMessage(
+      id: 'm1',
+      sessionId: 's1',
+      role: ChatRole.assistant,
+      content: 'جمع هزینه دیروز ۲۵۰ هزار تومان بود.',
+      type: ChatMessageType.text,
+      metadata: const {},
+      createdAt: DateTime.utc(2026, 11, 6),
+    );
+    final text = buildUserMessageWithContext(
+      userText: 'جزئیاتش رو بگو',
+      smsFocus: const SmsChatFocus(),
+      smsRows: const [],
+      accountIds: const {},
+      categoryIds: const {},
+      currency: CurrencyUnit.toman,
+      replyTo: replyTo,
+    );
+
+    expect(text, contains('پاسخ به پیام قبلی دستیار'));
+    expect(text, contains('۲۵۰ هزار تومان'));
+    expect(text, contains('جزئیاتش رو بگو'));
+  });
+
+  test('user message context prefers structured replyContext', () {
+    final replyTo = ChatMessage(
+      id: 'm1',
+      sessionId: 's1',
+      role: ChatRole.assistant,
+      content: 'متن قدیمی پیام',
+      type: ChatMessageType.text,
+      metadata: const {},
+      createdAt: DateTime.utc(2026, 11, 6),
+    );
+    const context =
+        '[کانتکست پیام مرجع]\nنقش فرستنده: دستیار\nمتن پیام:\n«گزارش کامل»';
+
+    final text = buildUserMessageWithContext(
+      userText: 'جزئیاتش رو بگو',
+      smsFocus: const SmsChatFocus(),
+      smsRows: const [],
+      accountIds: const {},
+      categoryIds: const {},
+      currency: CurrencyUnit.toman,
+      replyTo: replyTo,
+      replyContext: context,
+    );
+
+    expect(text, contains('[پاسخ به این پیام]:'));
+    expect(text, contains('گزارش کامل'));
+    expect(text, contains('جزئیاتش رو بگو'));
+    expect(text, isNot(contains('متن قدیمی پیام')));
+  });
+
+  test('blank replyContext keeps the legacy quoted message path', () {
+    final replyTo = ChatMessage(
+      id: 'm1',
+      sessionId: 's1',
+      role: ChatRole.assistant,
+      content: 'پاسخ قبلی',
+      type: ChatMessageType.text,
+      metadata: const {},
+      createdAt: DateTime.utc(2026, 11, 6),
+    );
+
+    final text = buildUserMessageWithContext(
+      userText: 'ادامه بده',
+      smsFocus: const SmsChatFocus(),
+      smsRows: const [],
+      accountIds: const {},
+      categoryIds: const {},
+      currency: CurrencyUnit.toman,
+      replyTo: replyTo,
+      replyContext: '   ',
+    );
+
+    expect(text, contains('پاسخ به پیام قبلی دستیار'));
+    expect(text, contains('پاسخ قبلی'));
+    expect(text, isNot(contains('[پاسخ به این پیام]')));
   });
 }

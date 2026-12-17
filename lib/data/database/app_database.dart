@@ -71,7 +71,7 @@ class AppDatabase extends _$AppDatabase {
   factory AppDatabase.memory() => AppDatabase(createMemoryExecutor());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -112,6 +112,43 @@ class AppDatabase extends _$AppDatabase {
         // Crypto holdings reuse `currency_code`; the v4 CHECK only accepted
         // gold/silver/currency, so the table is rebuilt with the new rule.
         await migrator.alterTable(TableMigration(assetHoldings));
+      }
+      if (from < 7) {
+        await transaction(() async {
+          await migrator.alterTable(
+            TableMigration(
+              obligations,
+              newColumns: [
+                obligations.assetKind,
+                obligations.currencyCode,
+                obligations.quantityMicros,
+                obligations.rateRial,
+                obligations.rateDate,
+                obligations.isMarketRate,
+              ],
+            ),
+          );
+          await migrator.alterTable(
+            TableMigration(
+              obligationPayments,
+              newColumns: [
+                obligationPayments.quantityMicros,
+                obligationPayments.kind,
+              ],
+            ),
+          );
+        });
+      }
+      if (from < 8) {
+        final columns = await customSelect(
+          'PRAGMA table_info(obligation_payments)',
+        ).get();
+        final hasKind = columns.any(
+          (row) => row.read<String>('name') == 'kind',
+        );
+        if (!hasKind) {
+          await migrator.addColumn(obligationPayments, obligationPayments.kind);
+        }
       }
     },
     beforeOpen: (details) async {

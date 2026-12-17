@@ -410,6 +410,7 @@ class _DraftDetails extends StatelessWidget {
   static const _fieldLabels = <String, String>{
     'type': 'نوع',
     'amountRial': 'مبلغ',
+    'forgivenessRial': 'بخشودگی',
     'feeRial': 'کارمزد',
     'accountName': 'حساب',
     'categoryName': 'دسته‌بندی',
@@ -423,8 +424,10 @@ class _DraftDetails extends StatelessWidget {
     'destinationAccountName': 'به حساب',
     'name': 'نام',
     'kind': 'نوع دارایی',
+    'assetKind': 'نوع دارایی',
     'currencyCode': 'کد',
     'quantityMicros': 'مقدار',
+    'forgivenessQuantityMicros': 'بخشودگی',
     'rateRial': 'نرخ',
     'rateDate': 'تاریخ نرخ',
     'isMarketRate': 'منبع نرخ',
@@ -477,12 +480,14 @@ class _DraftDetails extends StatelessWidget {
         value.toInt() < 0 ? context.daram.expense : context.daram.textPrimary,
       );
     }
-    if (key == 'quantityMicros' && value is num) {
+    if ((key == 'quantityMicros' || key == 'forgivenessQuantityMicros') &&
+        value is num) {
       final quantity = AssetQuantity.fromMicros(value.toInt());
       final code = draft.fields['currencyCode'];
+      final kind = draft.fields['kind'] ?? draft.fields['assetKind'];
       final unit = code is String && code.isNotEmpty
           ? code
-          : (draft.fields['kind'] == 'silver' ? 'گرم نقره' : 'گرم');
+          : (kind == 'silver' ? 'گرم نقره' : 'گرم');
       return _text(context, '${quantity.decimal} $unit');
     }
     if (key == 'date' || key == 'dueDate') {
@@ -520,7 +525,7 @@ class _DraftDetails extends StatelessWidget {
     if (key == 'accountType') {
       return _text(context, AccountType.fromStorage('$value').labelFa);
     }
-    if (key == 'kind') {
+    if (key == 'kind' || key == 'assetKind') {
       return _text(context, switch ('$value') {
         'gold' => 'طلا',
         'silver' => 'نقره',

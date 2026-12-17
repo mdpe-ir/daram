@@ -60,23 +60,29 @@ class SettingsScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             DaramCard(
               padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  const DaramLogo(markSize: 46, showEnglish: true),
-                  const Spacer(),
-                  StatusPill(
-                    label: settings.isAIConfigured
-                        ? 'دستیار متصل'
-                        : 'تنظیم نشده',
-                    color: settings.isAIConfigured
-                        ? colors.income
-                        : colors.warning,
-                    icon: settings.isAIConfigured
-                        ? LucideIcons.check
-                        : LucideIcons.keyRound,
-                    compact: true,
-                  ),
-                ],
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [
+                    const DaramLogo(markSize: 46, showEnglish: true),
+                    StatusPill(
+                      label: settings.isAIConfigured
+                          ? 'دستیار متصل'
+                          : 'تنظیم نشده',
+                      color: settings.isAIConfigured
+                          ? colors.income
+                          : colors.warning,
+                      icon: settings.isAIConfigured
+                          ? LucideIcons.check
+                          : LucideIcons.keyRound,
+                      compact: true,
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 20),

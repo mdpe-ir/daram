@@ -6,7 +6,9 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/constants/category_icons.dart';
 import '../../../core/constants/category_styles.dart';
+import '../../../core/constants/crypto_assets.dart';
 import '../../../core/constants/iranian_banks.dart';
+import '../../../core/constants/world_currencies.dart';
 import '../../../core/domain/enums.dart';
 import '../../../core/errors/app_exception.dart';
 import '../../../core/formatting/persian_formatting.dart';
@@ -51,6 +53,21 @@ typedef AssetRateLookup =
       AssetKind kind,
       String? code,
     );
+
+typedef MarketQuoteItem = ({
+  String kind,
+  String symbol,
+  Rial priceRial,
+  Rial? buyRial,
+  Rial? sellRial,
+  DateTime updatedAt,
+  String source,
+});
+
+typedef MarketSnapshotLookup =
+    Future<({DateTime fetchedAt, List<MarketQuoteItem> quotes})> Function({
+      bool forceRefresh,
+    });
 
 /// Output of executing one tool call.
 class ToolExecution {
@@ -125,6 +142,7 @@ class ToolExecutor {
     required ObligationRepository obligations,
     required TransferRepository transfers,
     AssetRateLookup? marketRates,
+    MarketSnapshotLookup? marketSnapshot,
     ArgumentParser? parser,
   }) : _registry = registry,
        _accounts = accounts,
@@ -138,6 +156,7 @@ class ToolExecutor {
        _obligations = obligations,
        _transfers = transfers,
        _marketRates = marketRates,
+       _marketSnapshot = marketSnapshot,
        _parser = parser ?? const ArgumentParser();
 
   final ToolRegistry _registry;
@@ -152,6 +171,7 @@ class ToolExecutor {
   final ObligationRepository _obligations;
   final TransferRepository _transfers;
   final AssetRateLookup? _marketRates;
+  final MarketSnapshotLookup? _marketSnapshot;
   final ArgumentParser _parser;
   static const _uuid = Uuid();
 
@@ -241,6 +261,7 @@ class ToolExecutor {
           sessionId,
           defaultCurrency,
         ),
+        DaramTool.getMarketRates => _getMarketRates(call, defaultCurrency),
         DaramTool.updateSettings => _updateSettings(call),
         null => _error(call, 'ابزار «${call.name}» شناخته نشد.'),
       };
@@ -1351,7 +1372,12 @@ class ToolExecutor {
           'fields': <String, Object?>{
             'counterparty': item.counterparty,
             'isReceivable': item.isReceivable,
-            'amountRial': item.amount.value,
+            if (item.isCash) 'amountRial': item.amount.value,
+            if (item.isAsset) ...{
+              'assetKind': item.assetKind!.name,
+              if (item.currencyCode != null) 'currencyCode': item.currencyCode,
+              if (item.quantity != null) 'quantityMicros': item.quantity!.micros,
+            },
           },
         },
         summary: summary,
@@ -1361,37 +1387,119 @@ class ToolExecutor {
 
     if (action == 'add_payment') {
       final item = current!;
-      final amount = _parser.parseMoney(
-        args['payment_amount'],
-        args['amount_unit'],
-        fallbackUnit: defaultCurrency,
-        field: 'مبلغ پرداخت',
-      );
-      if (amount > item.remaining) {
-        throw ValidationException(
-          'مبلغ پرداخت از مانده (${formatter.format(item.remaining)}) بیشتر است.',
-        );
-      }
       final date = args['payment_date'] == null
           ? CalendarDate.today()
           : _parser.parseDate(args['payment_date'], field: 'تاریخ پرداخت').date;
-      final summary =
-          'ثبت پرداخت ${formatter.format(amount)} برای '
-          '${item.isReceivable ? 'طلب' : 'بدهی'} ${item.counterparty}';
+
+      if (item.isAsset) {
+        final rawQty =
+            args['payment_quantity'] ??
+            args['quantity'] ??
+            args['payment_amount'];
+        final payment = _parseOptionalAssetQuantity(
+          rawQty,
+          field: 'مقدار پرداخت',
+        );
+        final forgiveness = _parseOptionalAssetQuantity(
+          args['forgiveness_quantity'],
+          field: 'مقدار بخشودگی',
+        );
+        final paymentMicros = payment?.micros ?? 0;
+        final forgivenessMicros = forgiveness?.micros ?? 0;
+        if (paymentMicros <= 0 && forgivenessMicros <= 0) {
+          throw const ValidationException(
+            'مقدار پرداخت یا بخشودگی باید بیشتر از صفر باشد.',
+          );
+        }
+        final total = paymentMicros + forgivenessMicros;
+        if (total > item.remainingQuantityMicros) {
+          final remText = item.remainingQuantity?.decimal ?? '0';
+          throw ValidationException(
+            'مجموع پرداخت و بخشودگی از مانده ($remText ${item.unitLabel}) بیشتر است.',
+          );
+        }
+        final copy = _obligationPaymentCopy(
+          counterparty: item.counterparty,
+          isReceivable: item.isReceivable,
+          paymentText: paymentMicros > 0 ? payment!.decimal : null,
+          forgivenessText: forgivenessMicros > 0 ? forgiveness!.decimal : null,
+          unitLabel: item.unitLabel,
+        );
+        return _DraftSpec(
+          payload: {
+            'recordType': 'obligation',
+            'action': 'add_payment',
+            'recordId': item.id,
+            'summary': copy.summary,
+            'fields': <String, Object?>{
+              'obligationId': item.id,
+              'assetKind': item.assetKind!.name,
+              if (item.currencyCode != null) 'currencyCode': item.currencyCode,
+              if (paymentMicros > 0) 'quantityMicros': paymentMicros,
+              if (forgivenessMicros > 0)
+                'forgivenessQuantityMicros': forgivenessMicros,
+              'date': date.toIso(),
+            },
+          },
+          summary: copy.summary,
+          userMessage: copy.userMessage,
+        );
+      }
+
+      final payment = args['payment_amount'] == null
+          ? null
+          : _parser.parseMoney(
+              args['payment_amount'],
+              args['amount_unit'],
+              fallbackUnit: defaultCurrency,
+              field: 'مبلغ پرداخت',
+              allowZero: true,
+            );
+      final forgiveness = args['forgiveness_amount'] == null
+          ? null
+          : _parser.parseMoney(
+              args['forgiveness_amount'],
+              args['amount_unit'],
+              fallbackUnit: defaultCurrency,
+              field: 'مبلغ بخشودگی',
+              allowZero: true,
+            );
+      final paymentValue = payment?.value ?? 0;
+      final forgivenessValue = forgiveness?.value ?? 0;
+      if (paymentValue <= 0 && forgivenessValue <= 0) {
+        throw const ValidationException(
+          'مبلغ پرداخت یا بخشودگی باید بیشتر از صفر باشد.',
+        );
+      }
+      final total = paymentValue + forgivenessValue;
+      if (total > item.remaining.value) {
+        throw ValidationException(
+          'مجموع پرداخت و بخشودگی از مانده (${formatter.format(item.remaining)}) بیشتر است.',
+        );
+      }
+      final copy = _obligationPaymentCopy(
+        counterparty: item.counterparty,
+        isReceivable: item.isReceivable,
+        paymentText: paymentValue > 0 ? formatter.format(payment!) : null,
+        forgivenessText: forgivenessValue > 0
+            ? formatter.format(forgiveness!)
+            : null,
+      );
       return _DraftSpec(
         payload: {
           'recordType': 'obligation',
           'action': 'add_payment',
           'recordId': item.id,
-          'summary': summary,
+          'summary': copy.summary,
           'fields': <String, Object?>{
             'obligationId': item.id,
-            'amountRial': amount.value,
+            if (paymentValue > 0) 'amountRial': paymentValue,
+            if (forgivenessValue > 0) 'forgivenessRial': forgivenessValue,
             'date': date.toIso(),
           },
         },
-        summary: summary,
-        userMessage: 'پیش‌نویس ثبت پرداخت آماده تأیید است.',
+        summary: copy.summary,
+        userMessage: copy.userMessage,
       );
     }
 
@@ -1409,19 +1517,24 @@ class ToolExecutor {
         'مشخص کن این مورد طلب است (پول به کاربر بدهکارند) یا بدهی.',
       );
     }
-    final amount = args['amount'] == null
-        ? current?.amount
-        : _parser.parseMoney(
-            args['amount'],
-            args['amount_unit'],
-            fallbackUnit: defaultCurrency,
+
+    AssetKind? assetKind = current?.assetKind;
+    if (args.containsKey('asset_kind')) {
+      final rawKind = args['asset_kind'];
+      if (rawKind == null) {
+        assetKind = null;
+      } else {
+        assetKind = AssetKind.values.firstWhereOrNull(
+          (item) => item.name == rawKind,
+        );
+        if (assetKind == null) {
+          throw const ValidationException(
+            'نوع طلب/بدهی غیرریالی باید gold، silver، currency یا crypto باشد.',
           );
-    if (amount == null) {
-      throw const ValidationException('مبلغ طلب/بدهی مشخص نیست.');
+        }
+      }
     }
-    if (current != null && amount < current.paid) {
-      throw const ValidationException('مبلغ از مجموع پرداخت‌ها کمتر است.');
-    }
+
     final dueDate = args.containsKey('due_date')
         ? (args['due_date'] == null
               ? null
@@ -1430,6 +1543,123 @@ class ToolExecutor {
     final note = args.containsKey('note')
         ? _optionalString(args['note'])
         : current?.note;
+
+    if (assetKind != null) {
+      final code = args.containsKey('currency_code')
+          ? _optionalString(args['currency_code'])?.toUpperCase()
+          : current?.currencyCode;
+      if (assetKind == AssetKind.currency &&
+          (code == null || !RegExp(r'^[A-Z]{3}$').hasMatch(code))) {
+        throw const ValidationException('کد سه‌حرفی ارز را وارد کنید.');
+      }
+      if (assetKind == AssetKind.crypto &&
+          (code == null || !RegExp(r'^[A-Z]{3,10}$').hasMatch(code))) {
+        throw const ValidationException('نماد رمزارز را وارد کنید.');
+      }
+      if ((assetKind == AssetKind.gold || assetKind == AssetKind.silver) &&
+          code != null) {
+        throw const ValidationException('برای طلا و نقره کد ارز نگذار.');
+      }
+      AssetQuantity? quantity = current?.quantity;
+      if (args.containsKey('quantity')) {
+        quantity = AssetQuantity.tryParse('${args['quantity']}');
+        if (quantity == null) {
+          throw const ValidationException(
+            'مقدار باید عدد مثبت با حداکثر شش رقم اعشار باشد.',
+          );
+        }
+      }
+      if (quantity == null) {
+        throw const ValidationException('مقدار طلب/بدهی مشخص نیست.');
+      }
+      if (current != null &&
+          quantity.micros <
+              current.paidQuantityMicros + current.forgivenQuantityMicros) {
+        throw const ValidationException(
+          'مقدار کل از مجموع پرداخت‌ها و بخشودگی‌ها کمتر است.',
+        );
+      }
+
+      var rate = current?.rateRial;
+      var rateDate = current?.rateDate;
+      var isMarketRate = current?.isMarketRate ?? false;
+      if (args['use_market_rate'] == true) {
+        final lookup = _marketRates;
+        if (lookup == null) {
+          throw const ValidationException(
+            'دریافت نرخ زنده در این نسخه در دسترس نیست؛ نرخ را دستی بده.',
+          );
+        }
+        final quote = await lookup(assetKind, code);
+        rate = quote.rate;
+        rateDate = quote.updatedAt;
+        isMarketRate = true;
+      } else if (args.containsKey('rate')) {
+        rate = _parser.parseMoney(
+          args['rate'],
+          args['amount_unit'],
+          fallbackUnit: defaultCurrency,
+          field: 'نرخ',
+        );
+        rateDate = args['rate_date'] == null
+            ? CalendarDate.today().stored
+            : _parser
+                  .parseDate(args['rate_date'], field: 'تاریخ نرخ')
+                  .date
+                  .stored;
+        isMarketRate = false;
+      } else if (args.containsKey('rate_date') && rate != null) {
+        rateDate = _parser
+            .parseDate(args['rate_date'], field: 'تاریخ نرخ')
+            .date
+            .stored;
+      }
+
+      final unitLabel = code ?? (assetKind == AssetKind.silver ? 'گرم نقره' : 'گرم طلا');
+      final summary = action == 'create'
+          ? 'ثبت ${isReceivable ? 'طلب' : 'بدهی'} ${quantity.decimal} $unitLabel از $counterparty'
+          : 'ویرایش ${isReceivable ? 'طلب' : 'بدهی'} $counterparty';
+      return _DraftSpec(
+        payload: {
+          'recordType': 'obligation',
+          'action': action,
+          'recordId': current?.id,
+          'summary': summary,
+          'fields': <String, Object?>{
+            'counterparty': counterparty,
+            'isReceivable': isReceivable,
+            'assetKind': assetKind.name,
+            'currencyCode': ?code,
+            'quantityMicros': quantity.micros,
+            if (rate != null) 'rateRial': rate.value,
+            if (rateDate != null) 'rateDate': rateDate.toUtc().toIso8601String(),
+            if (rate != null) 'isMarketRate': isMarketRate,
+            'dueDate': dueDate?.toIso(),
+            'note': note,
+          },
+        },
+        summary: summary,
+        userMessage: action == 'create'
+            ? 'پیش‌نویس طلب/بدهی آماده تأیید است.'
+            : 'پیش‌نویس ویرایش طلب/بدهی آماده تأیید است.',
+      );
+    }
+
+    final amount = args['amount'] == null
+        ? (current?.isCash == true ? current?.amount : null)
+        : _parser.parseMoney(
+            args['amount'],
+            args['amount_unit'],
+            fallbackUnit: defaultCurrency,
+          );
+    if (amount == null) {
+      throw const ValidationException('مبلغ طلب/بدهی مشخص نیست.');
+    }
+    if (current != null && amount < current.paid + current.forgiven) {
+      throw const ValidationException(
+        'مبلغ از مجموع پرداخت‌ها و بخشودگی‌ها کمتر است.',
+      );
+    }
     final summary = action == 'create'
         ? 'ثبت ${isReceivable ? 'طلب' : 'بدهی'} ${formatter.format(amount)} از $counterparty'
         : 'ویرایش ${isReceivable ? 'طلب' : 'بدهی'} $counterparty';
@@ -1665,6 +1895,7 @@ class ToolExecutor {
           DaramTool.dismissSmsSuggestion ||
           DaramTool.updatePendingDraft ||
           DaramTool.cancelPendingDraft ||
+          DaramTool.getMarketRates ||
           DaramTool.updateSettings:
         throw const ValidationException('این پیش‌نویس قابل ویرایش نیست.');
     }
@@ -1675,6 +1906,7 @@ class ToolExecutor {
     'amount',
     'fee_amount',
     'payment_amount',
+    'forgiveness_amount',
     'initial_balance',
     'principal_amount',
     'installment_amount',
@@ -1909,11 +2141,23 @@ class ToolExecutor {
           },
           if (fields['dueDate'] != null) 'due_date': fields['dueDate'],
           if (fields['note'] != null) 'note': fields['note'],
-          if (fields['amountRial'] != null &&
-              payload['action'] == 'add_payment')
-            'payment_amount': fields['amountRial'],
-          if (fields['date'] != null && payload['action'] == 'add_payment')
-            'payment_date': fields['date'],
+          if (payload['action'] == 'add_payment') ...{
+            if (fields['amountRial'] != null)
+              'payment_amount': fields['amountRial'],
+            if (fields['forgivenessRial'] != null) ...{
+              'forgiveness_amount': fields['forgivenessRial'],
+              'amount_unit': 'rial',
+            },
+            if (fields['quantityMicros'] != null)
+              'payment_quantity': AssetQuantity.fromMicros(
+                fields['quantityMicros'] as int,
+              ).decimal,
+            if (fields['forgivenessQuantityMicros'] != null)
+              'forgiveness_quantity': AssetQuantity.fromMicros(
+                fields['forgivenessQuantityMicros'] as int,
+              ).decimal,
+            if (fields['date'] != null) 'payment_date': fields['date'],
+          },
         };
       default:
         return base;
@@ -2233,14 +2477,14 @@ class ToolExecutor {
           Rial.sum(
             rows
                 .where((item) => item.isReceivable)
-                .map((item) => item.remaining),
+                .map((item) => item.remainingEstimatedRial ?? Rial.zero),
           ),
         );
         content['payable_display'] = formatter.format(
           Rial.sum(
             rows
                 .where((item) => !item.isReceivable)
-                .map((item) => item.remaining),
+                .map((item) => item.remainingEstimatedRial ?? Rial.zero),
           ),
         );
       case 'categories':
@@ -2301,16 +2545,47 @@ class ToolExecutor {
     final loanOutstanding = Rial.sum(
       activeLoans.map((loan) => loan.outstandingRial),
     );
-    final payables = Rial.sum(
-      obligations
-          .where((item) => !item.isReceivable)
-          .map((item) => item.remaining),
-    );
-    final receivables = Rial.sum(
-      obligations
-          .where((item) => item.isReceivable)
-          .map((item) => item.remaining),
-    );
+    var payables = Rial.zero;
+    var receivables = Rial.zero;
+    final obligationJson = <Map<String, Object?>>[];
+    for (final item in obligations) {
+      var effective = item;
+      if (item.isAsset && item.rateRial == null && !item.isSettled) {
+        final lookup = _marketRates;
+        if (lookup != null) {
+          try {
+            final quote = await lookup(item.assetKind!, item.currencyCode);
+            effective = Obligation(
+              id: item.id,
+              counterparty: item.counterparty,
+              isReceivable: item.isReceivable,
+              amount: item.amount,
+              paid: item.paid,
+              forgiven: item.forgiven,
+              assetKind: item.assetKind,
+              currencyCode: item.currencyCode,
+              quantity: item.quantity,
+              paidQuantityMicros: item.paidQuantityMicros,
+              forgivenQuantityMicros: item.forgivenQuantityMicros,
+              rateRial: quote.rate,
+              rateDate: quote.updatedAt,
+              isMarketRate: true,
+              dueDate: item.dueDate,
+              note: item.note,
+            );
+          } on Object {
+            // Keep unvalued if live quote is unavailable.
+          }
+        }
+      }
+      final remRial = effective.remainingEstimatedRial ?? Rial.zero;
+      if (effective.isReceivable) {
+        receivables = receivables + remRial;
+      } else {
+        payables = payables + remRial;
+      }
+      obligationJson.add(_obligationJson(effective, formatter));
+    }
 
     // Value holdings. A missing rate is filled from the live market when the
     // app provides a lookup; failures fall back to "unvalued".
@@ -2553,9 +2828,7 @@ class ToolExecutor {
           },
       ],
       'assets': assetJson,
-      'obligations': [
-        for (final item in obligations) _obligationJson(item, formatter),
-      ],
+      'obligations': obligationJson,
       'loans': [
         for (final loan in activeLoans)
           {
@@ -2762,21 +3035,59 @@ class ToolExecutor {
     ToolCall call,
     CurrencyUnit displayCurrency,
   ) async {
-    final limit = call.arguments['limit'] == null
+    final args = call.arguments;
+    final limit = args['limit'] == null
         ? 10
         : _parser.parseInteger(
-            call.arguments['limit'],
+            args['limit'],
             field: 'تعداد پیشنهادها',
             min: 1,
             max: 20,
           );
+    DateRange? range;
+    if (args['date_range'] != null) {
+      range = _resolveRange(args['date_range']);
+    } else if (args['date'] != null) {
+      final single = _parser.parseDate(args['date'], field: 'تاریخ').date;
+      range = DateRange(single, single);
+    }
+    final typeArg = args['transaction_type'];
+    final typeFilter = typeArg == null || typeArg == 'all'
+        ? null
+        : TransactionType.tryParse(typeArg);
+    final accountFilter = _optionalString(args['account'])?.toLowerCase();
+    final senderFilter = _optionalString(args['sender'])?.toLowerCase();
+
     final rows = await _sms.open();
+    final filtered = <SmsSuggestionRow>[];
+    for (final row in rows) {
+      final draft = SmsReviewRepository.draftOf(row);
+      if (range != null &&
+          (draft.date.isBefore(range.start) || draft.date.isAfter(range.end))) {
+        continue;
+      }
+      if (typeFilter != null && draft.type != typeFilter) continue;
+      if (accountFilter != null) {
+        final matchId = draft.accountId.toLowerCase() == accountFilter;
+        final matchName = draft.accountName.toLowerCase().contains(
+          accountFilter,
+        );
+        if (!matchId && !matchName) continue;
+      }
+      if (senderFilter != null &&
+          !row.sender.toLowerCase().contains(senderFilter)) {
+        continue;
+      }
+      filtered.add(row);
+    }
+
     final accounts = await _accounts.list();
     final categories = await _categories.list();
     final accountIds = {for (final account in accounts) account.id};
     final categoryIds = {for (final category in categories) category.id};
     final formatter = MoneyFormatter(unit: displayCurrency);
-    final shown = rows.take(limit).toList();
+    final jalali = JalaliText(persianDigits: false);
+    final shown = filtered.take(limit).toList();
 
     return ToolExecution(
       toolCallId: call.id,
@@ -2784,8 +3095,17 @@ class ToolExecutor {
       ok: true,
       content: jsonEncode({
         'ok': true,
-        'count': rows.length,
+        'total_open': rows.length,
+        'count': filtered.length,
         'shown': shown.length,
+        if (range != null)
+          'date_range': {
+            'start': range.start.toIso(),
+            'end': range.end.toIso(),
+            'label_fa': range.start == range.end
+                ? jalali.date(range.start)
+                : '${jalali.date(range.start)} تا ${jalali.date(range.end)}',
+          },
         'display_currency': displayCurrency.name,
         'suggestions': [
           for (final row in shown)
@@ -2796,13 +3116,15 @@ class ToolExecutor {
               categoryIds: categoryIds,
             ),
         ],
-        'note': rows.isEmpty
-            ? 'هیچ پیشنهاد پیامکی در انتظار بازبینی روی دستگاه نیست.'
-            : 'این فهرست مستقیماً از پیشنهادهای پیامکی دستگاه خوانده شده است و در گفتگو به‌صورت کارت نمایش داده می‌شود. برای تأیید یا رد، فقط وقتی کاربر صریحاً خواست از ابزارهای confirm_sms_suggestion یا dismiss_sms_suggestion با همین suggestion_id استفاده کن. برای تغییر جزئیات از edit_sms_suggestion استفاده کن و هرگز شناسه نساز.',
+        'note': filtered.isEmpty
+            ? (rows.isEmpty
+                  ? 'هیچ پیشنهاد پیامکی در انتظار بازبینی روی دستگاه نیست.'
+                  : 'هیچ پیشنهاد پیامکی مطابق فیلترهای خواسته‌شده پیدا نشد.')
+            : 'این فهرست مستقیماً از پیشنهادهای پیامکی دستگاه خوانده شده است و فقط همین موارد فیلترشده در گفتگو به‌صورت کارت نمایش داده می‌شوند. برای تأیید یا رد، فقط وقتی کاربر صریحاً خواست از ابزارهای confirm_sms_suggestion یا dismiss_sms_suggestion با همین suggestion_id استفاده کن. برای تغییر جزئیات از edit_sms_suggestion استفاده کن و هرگز شناسه نساز.',
       }),
       smsSuggestionIds: [for (final row in shown) row.id],
-      userMessage: rows.isEmpty
-          ? 'پیشنهاد پیامکی در انتظار بازبینی نیست.'
+      userMessage: filtered.isEmpty
+          ? 'پیشنهاد پیامکی مطابق درخواست پیدا نشد.'
           : 'پیشنهادهای پیامکی بررسی شد.',
     );
   }
@@ -3073,23 +3395,47 @@ class ToolExecutor {
   Map<String, Object?> _obligationJson(
     Obligation item,
     MoneyFormatter formatter,
-  ) => {
-    'id': item.id,
-    'counterparty': item.counterparty,
-    'is_receivable': item.isReceivable,
-    'direction': item.isReceivable ? 'receivable' : 'payable',
-    'amount_rial': item.amount.value,
-    'amount_display': formatter.format(item.amount),
-    'paid_rial': item.paid.value,
-    'paid_display': formatter.format(item.paid),
-    'remaining_rial': item.remaining.value,
-    'remaining_display': formatter.format(item.remaining),
-    'due_date': item.dueDate?.toIso(),
-    'due_date_label_fa': item.dueDate == null
-        ? null
-        : JalaliText(persianDigits: false).date(item.dueDate!),
-    'note': item.note,
-  };
+  ) {
+    final estRem = item.remainingEstimatedRial;
+    return {
+      'id': item.id,
+      'counterparty': item.counterparty,
+      'is_receivable': item.isReceivable,
+      'direction': item.isReceivable ? 'receivable' : 'payable',
+      if (item.isCash) ...{
+        'amount_rial': item.amount.value,
+        'amount_display': formatter.format(item.amount),
+        'paid_rial': item.paid.value,
+        'paid_display': formatter.format(item.paid),
+        'forgiven_rial': item.forgiven.value,
+        'forgiven_display': formatter.format(item.forgiven),
+        'remaining_rial': item.remaining.value,
+        'remaining_display': formatter.format(item.remaining),
+      } else ...{
+        'asset_kind': item.assetKind!.name,
+        'currency_code': item.currencyCode,
+        'unit_label': item.unitLabel,
+        'quantity': item.quantity?.decimal,
+        'quantity_micros': item.quantity?.micros,
+        'paid_quantity': item.paidQuantity?.decimal ?? '0',
+        'forgiven_quantity': item.forgivenQuantity?.decimal ?? '0',
+        'remaining_quantity': item.remainingQuantity?.decimal ?? '0',
+        'rate_rial': item.rateRial?.value,
+        'rate_display': item.rateRial == null
+            ? null
+            : formatter.format(item.rateRial!),
+        'estimated_remaining_rial': estRem?.value,
+        'estimated_remaining_display': estRem == null
+            ? null
+            : formatter.format(estRem),
+      },
+      'due_date': item.dueDate?.toIso(),
+      'due_date_label_fa': item.dueDate == null
+          ? null
+          : JalaliText(persianDigits: false).date(item.dueDate!),
+      'note': item.note,
+    };
+  }
 
   Map<String, Object?> _serializeReport(ReportData report) => {
     'range': {
@@ -3369,6 +3715,52 @@ class ToolExecutor {
     return trimmed.isEmpty ? null : trimmed;
   }
 
+  ({String summary, String userMessage}) _obligationPaymentCopy({
+    required String counterparty,
+    required bool isReceivable,
+    required String? paymentText,
+    required String? forgivenessText,
+    String? unitLabel,
+  }) {
+    final direction = isReceivable ? 'طلب' : 'بدهی';
+    final unit = unitLabel == null ? '' : ' $unitLabel';
+    final String summary;
+    if (paymentText != null && forgivenessText != null) {
+      summary =
+          'ثبت پرداخت $paymentText و بخشودگی $forgivenessText$unit '
+          'برای $direction $counterparty';
+    } else if (forgivenessText != null) {
+      summary =
+          'ثبت بخشودگی $forgivenessText$unit برای $direction $counterparty';
+    } else {
+      summary = 'ثبت پرداخت $paymentText$unit برای $direction $counterparty';
+    }
+    final userMessage = paymentText != null && forgivenessText != null
+        ? 'پیش‌نویس ثبت پرداخت و بخشودگی آماده تأیید است.'
+        : forgivenessText != null
+        ? 'پیش‌نویس ثبت بخشودگی آماده تأیید است.'
+        : 'پیش‌نویس ثبت پرداخت آماده تأیید است.';
+    return (summary: summary, userMessage: userMessage);
+  }
+
+  /// Parses an optional asset quantity argument; null, empty and zero values
+  /// mean "not provided".
+  AssetQuantity? _parseOptionalAssetQuantity(
+    Object? raw, {
+    required String field,
+  }) {
+    if (raw == null) return null;
+    final text = '$raw'.trim();
+    if (text.isEmpty) return null;
+    final quantity = AssetQuantity.tryParse(text);
+    if (quantity != null) return quantity;
+    final numeric = num.tryParse(text);
+    if (numeric != null && numeric == 0) return null;
+    throw ValidationException(
+      '$field باید عدد مثبت با حداکثر شش رقم اعشار باشد.',
+    );
+  }
+
   String _normalize(String value) => value
       .replaceAll('بانک', '')
       .replaceAll('حساب', '')
@@ -3383,5 +3775,411 @@ class ToolExecutor {
   String _oneDecimal(double value) {
     final text = value.toStringAsFixed(1);
     return PersianDigits.toPersian(text);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Live market rates & conversion
+  // ---------------------------------------------------------------------------
+
+  Future<ToolExecution> _getMarketRates(
+    ToolCall call,
+    CurrencyUnit displayCurrency,
+  ) async {
+    final snapshotLookup = _marketSnapshot;
+    if (snapshotLookup == null && _marketRates == null) {
+      throw const ValidationException(
+        'دریافت نرخ زنده بازار در این محیط در دسترس نیست.',
+      );
+    }
+
+    final args = call.arguments;
+    final forceRefresh = args['force_refresh'] == true;
+    final category = _optionalString(args['category']) ?? 'all';
+    final rawSymbols = args['symbols'];
+    final requestedSymbols = <String>[
+      if (rawSymbols is List)
+        for (final item in rawSymbols)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+
+    final formatter = MoneyFormatter(unit: displayCurrency);
+    final jalali = JalaliText(persianDigits: false);
+
+    final quotesBySymbol = <String, MarketQuoteItem>{};
+    DateTime fetchedAt = DateTime.now().toUtc();
+
+    if (snapshotLookup != null) {
+      final snapshot = await snapshotLookup(forceRefresh: forceRefresh);
+      fetchedAt = snapshot.fetchedAt;
+      for (final quote in snapshot.quotes) {
+        quotesBySymbol[quote.symbol.toUpperCase()] = quote;
+      }
+    } else if (_marketRates != null) {
+      final targets = <(AssetKind, String?, String)>[
+        if (requestedSymbols.isEmpty) ...[
+          (AssetKind.currency, 'USD', 'USD'),
+          (AssetKind.currency, 'EUR', 'EUR'),
+          (AssetKind.gold, null, 'GOL18'),
+          (AssetKind.silver, null, 'XAG'),
+          (AssetKind.crypto, 'BTC', 'BTC'),
+          (AssetKind.crypto, 'USDT', 'USDT'),
+        ] else
+          for (final raw in requestedSymbols)
+            ?_assetTargetForMarketAlias(raw),
+      ];
+      for (final (kind, code, canonical) in targets) {
+        try {
+          final quote = await _marketRates(kind, code);
+          quotesBySymbol[canonical] = (
+            kind: switch (kind) {
+              AssetKind.gold => 'goldGram',
+              AssetKind.silver => 'silver',
+              AssetKind.currency => 'fiat',
+              AssetKind.crypto => 'crypto',
+            },
+            symbol: canonical,
+            priceRial: quote.rate,
+            buyRial: null,
+            sellRial: kind == AssetKind.crypto ? null : quote.rate,
+            updatedAt: quote.updatedAt,
+            source: quote.source,
+          );
+          fetchedAt = quote.updatedAt;
+        } on Object {
+          // Ignore unavailable symbol in fallback mode.
+        }
+      }
+    }
+
+    final resolvedQuotes = <Map<String, Object?>>[];
+    final missingSymbols = <String>[];
+
+    if (requestedSymbols.isNotEmpty) {
+      final seen = <String>{};
+      for (final raw in requestedSymbols) {
+        final canonical = _resolveMarketSymbol(raw);
+        final quote = canonical == null ? null : quotesBySymbol[canonical];
+        if (quote == null) {
+          missingSymbols.add(raw);
+          continue;
+        }
+        if (seen.add(quote.symbol)) {
+          resolvedQuotes.add(_marketQuoteJson(quote, formatter, jalali));
+        }
+      }
+    } else {
+      const popular = <String>{
+        'USD',
+        'EUR',
+        'GBP',
+        'AED',
+        'TRY',
+        'GOL18',
+        'MITHQAL',
+        'EMAMI',
+        'AZADI',
+        'AZADI_HALF',
+        'AZADI_QUARTER',
+        'XAG',
+        'BTC',
+        'ETH',
+        'USDT',
+        'TON',
+        'SOL',
+      };
+      for (final quote in quotesBySymbol.values) {
+        if (!_matchesMarketCategory(quote.kind, category)) continue;
+        if (category == 'all' && !popular.contains(quote.symbol)) continue;
+        resolvedQuotes.add(_marketQuoteJson(quote, formatter, jalali));
+      }
+    }
+
+    Map<String, Object?>? conversion;
+    final rawConvert = args['convert'];
+    if (rawConvert is Map) {
+      final conv = rawConvert.map((key, value) => MapEntry('$key', value));
+      final amount = (conv['amount'] as num?)?.toDouble();
+      if (amount == null || amount < 0 || amount.isNaN || amount.isInfinite) {
+        throw const ValidationException('مقدار تبدیل معتبر نیست.');
+      }
+      final fromRaw = _parser.requireString(conv['from'], field: 'واحد مبدأ');
+      final toRaw =
+          _optionalString(conv['to']) ??
+          (displayCurrency == CurrencyUnit.toman ? 'TOMAN' : 'RIAL');
+
+      final fromUnit = _resolveRateInRial(
+        fromRaw,
+        quotesBySymbol,
+        fallbackLookup: _marketRates,
+      );
+      final toUnit = _resolveRateInRial(
+        toRaw,
+        quotesBySymbol,
+        fallbackLookup: _marketRates,
+      );
+      final fromResolved = await fromUnit;
+      final toResolved = await toUnit;
+
+      final valueInRial = amount * fromResolved.rialPerUnit;
+      final converted = valueInRial / toResolved.rialPerUnit;
+      final valueRialRounded = Rial(valueInRial.round());
+
+      final formattedOutput = toResolved.symbol == 'TOMAN' ||
+              toResolved.symbol == 'RIAL'
+          ? MoneyFormatter(
+              unit: toResolved.symbol == 'TOMAN'
+                  ? CurrencyUnit.toman
+                  : CurrencyUnit.rial,
+            ).format(valueRialRounded)
+          : '${_formatConvertedNumber(converted)} ${toResolved.labelFa}';
+
+      conversion = {
+        'input_amount': amount,
+        'from_symbol': fromResolved.symbol,
+        'from_label_fa': fromResolved.labelFa,
+        'from_rate_display': formatter.format(
+          Rial(fromResolved.rialPerUnit.round()),
+        ),
+        'to_symbol': toResolved.symbol,
+        'to_label_fa': toResolved.labelFa,
+        'to_rate_display': formatter.format(
+          Rial(toResolved.rialPerUnit.round()),
+        ),
+        'value_rial': valueRialRounded.value,
+        'value_display': formatter.format(valueRialRounded),
+        'converted_amount': double.parse(converted.toStringAsFixed(6)),
+        'converted_display': formattedOutput,
+      };
+    }
+
+    return ToolExecution(
+      toolCallId: call.id,
+      toolName: call.name,
+      ok: true,
+      content: jsonEncode({
+        'ok': true,
+        'display_currency': displayCurrency.name,
+        'fetched_at': fetchedAt.toUtc().toIso8601String(),
+        'fetched_at_label_fa': jalali.date(
+          CalendarDate.fromDateTime(fetchedAt.toLocal()),
+        ),
+        'quotes': resolvedQuotes,
+        if (missingSymbols.isNotEmpty) 'missing_symbols': missingSymbols,
+        'conversion': ?conversion,
+        'note':
+            'نرخ‌ها مستقیماً از منابع زنده بازار دریافت شده و تبدیل توسط برنامه محاسبه شده است. دقیقاً همین اعداد و نرخ‌ها را نقل کن.',
+      }),
+      userMessage: 'نرخ‌های بازار دریافت شد.',
+    );
+  }
+
+  Map<String, Object?> _marketQuoteJson(
+    MarketQuoteItem quote,
+    MoneyFormatter formatter,
+    JalaliText jalali,
+  ) {
+    final primary = quote.kind == 'crypto'
+        ? quote.priceRial
+        : quote.sellRial ?? quote.priceRial;
+    return {
+      'symbol': quote.symbol,
+      'label_fa': _marketSymbolLabelFa(quote.symbol),
+      'kind': quote.kind,
+      'price_rial': primary.value,
+      'price_display': formatter.format(primary),
+      if (quote.buyRial != null) ...{
+        'buy_rial': quote.buyRial!.value,
+        'buy_display': formatter.format(quote.buyRial!),
+      },
+      if (quote.sellRial != null) ...{
+        'sell_rial': quote.sellRial!.value,
+        'sell_display': formatter.format(quote.sellRial!),
+      },
+      'source': quote.source,
+      'updated_at': quote.updatedAt.toUtc().toIso8601String(),
+      'updated_at_label_fa': jalali.date(
+        CalendarDate.fromDateTime(quote.updatedAt.toLocal()),
+      ),
+    };
+  }
+
+  Future<({String symbol, String labelFa, double rialPerUnit})>
+  _resolveRateInRial(
+    String raw,
+    Map<String, MarketQuoteItem> quotesBySymbol, {
+    AssetRateLookup? fallbackLookup,
+  }) async {
+    final normalized = _resolveMarketSymbol(raw);
+    if (normalized == 'TOMAN') {
+      return (symbol: 'TOMAN', labelFa: 'تومان', rialPerUnit: 10.0);
+    }
+    if (normalized == 'RIAL') {
+      return (symbol: 'RIAL', labelFa: 'ریال', rialPerUnit: 1.0);
+    }
+    if (normalized != null) {
+      final quote = quotesBySymbol[normalized];
+      if (quote != null) {
+        final rate = quote.kind == 'crypto'
+            ? quote.priceRial
+            : quote.sellRial ?? quote.priceRial;
+        if (rate.value > 0) {
+          return (
+            symbol: normalized,
+            labelFa: _marketSymbolLabelFa(normalized),
+            rialPerUnit: rate.value.toDouble(),
+          );
+        }
+      }
+      if (fallbackLookup != null) {
+        final target = _assetTargetForMarketAlias(normalized);
+        if (target != null) {
+          final quote = await fallbackLookup(target.$1, target.$2);
+          return (
+            symbol: normalized,
+            labelFa: _marketSymbolLabelFa(normalized),
+            rialPerUnit: quote.rate.value.toDouble(),
+          );
+        }
+      }
+    }
+    throw ValidationException('نرخ زنده برای «$raw» در بازار در دسترس نیست.');
+  }
+
+  bool _matchesMarketCategory(String kind, String category) => switch (category) {
+    'fiat' => kind == 'fiat',
+    'crypto' => kind == 'crypto',
+    'gold' => kind == 'goldGram' || kind == 'goldCoin',
+    'silver' => kind == 'silver',
+    _ => true,
+  };
+
+  (AssetKind, String?, String)? _assetTargetForMarketAlias(String raw) {
+    final canonical = _resolveMarketSymbol(raw);
+    if (canonical == null) return null;
+    if (canonical == 'GOL18') return (AssetKind.gold, null, 'GOL18');
+    if (canonical == 'XAG') return (AssetKind.silver, null, 'XAG');
+    if (cryptoBySymbol(canonical) != null) {
+      return (AssetKind.crypto, canonical, canonical);
+    }
+    if (currencyByCode(canonical) != null) {
+      return (AssetKind.currency, canonical, canonical);
+    }
+    return null;
+  }
+
+  String? _resolveMarketSymbol(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final upper = trimmed.toUpperCase();
+    final norm = normalizeSearchText(trimmed);
+
+    if (upper == 'TOMAN' ||
+        upper == 'IRT' ||
+        norm == 'تومان' ||
+        norm == 'تومن') {
+      return 'TOMAN';
+    }
+    if (upper == 'RIAL' || upper == 'IRR' || norm == 'ریال') {
+      return 'RIAL';
+    }
+
+    switch (upper) {
+      case 'GOLD' || 'GOL18' || 'GOLD18':
+        return 'GOL18';
+      case 'MITHQAL':
+        return 'MITHQAL';
+      case 'EMAMI' || 'SEKE':
+        return 'EMAMI';
+      case 'AZADI':
+        return 'AZADI';
+      case 'AZADI_HALF' || 'HALF':
+        return 'AZADI_HALF';
+      case 'AZADI_QUARTER' || 'QUARTER':
+        return 'AZADI_QUARTER';
+      case 'GERAMI':
+        return 'GERAMI';
+      case 'SILVER' || 'XAG':
+        return 'XAG';
+    }
+
+    if (norm == 'طلا' ||
+        norm == 'طلای۱۸' ||
+        norm == 'طلای۱۸عیار' ||
+        norm == 'گرمطلا' ||
+        norm == 'گرمطلای۱۸' ||
+        norm == 'طلا۱۸' ||
+        norm == 'طلا۱۸عیار') {
+      return 'GOL18';
+    }
+    if (norm == 'مثقال' || norm == 'مثقالطلا') return 'MITHQAL';
+    if (norm == 'سکه' || norm == 'سکهامامی' || norm == 'امامی') {
+      return 'EMAMI';
+    }
+    if (norm == 'بهارازادی' || norm == 'سکهبهارازادی') return 'AZADI';
+    if (norm == 'نیمسکه' || norm == 'نیم') return 'AZADI_HALF';
+    if (norm == 'ربعسکه' || norm == 'ربع') return 'AZADI_QUARTER';
+    if (norm == 'سکهگرمی' || norm == 'گرمی') return 'GERAMI';
+    if (norm == 'نقره' || norm == 'گرمنقره' || norm == 'نقرهخالص') {
+      return 'XAG';
+    }
+    if (norm == 'دلار' || norm == 'دلارامریکا') return 'USD';
+    if (norm == 'یورو') return 'EUR';
+    if (norm == 'پوند') return 'GBP';
+    if (norm == 'درهم' || norm == 'درهمامارات') return 'AED';
+    if (norm == 'لیر' || norm == 'لیرترکیه') return 'TRY';
+    if (norm == 'تتر') return 'USDT';
+    if (norm == 'بیتکوین') return 'BTC';
+    if (norm == 'اتریوم') return 'ETH';
+    if (norm == 'سولانا') return 'SOL';
+    if (norm == 'تون' || norm == 'تونکوین') return 'TON';
+    if (norm == 'ترون') return 'TRX';
+    if (norm == 'دوجکوین' || norm == 'دوج') return 'DOGE';
+    if (norm == 'ریپل') return 'XRP';
+    if (norm == 'لایتکوین') return 'LTC';
+    if (norm == 'بایننس' || norm == 'بایننسکوین') return 'BNB';
+
+    if (currencyByCode(upper) != null) return upper;
+    if (cryptoBySymbol(upper) != null) return upper;
+
+    for (final currency in worldCurrencies) {
+      if (currency.matches(trimmed)) return currency.code;
+    }
+    for (final coin in cryptoAssets) {
+      if (coin.matches(trimmed)) return coin.symbol;
+    }
+    return upper;
+  }
+
+  String _marketSymbolLabelFa(String symbol) => switch (symbol) {
+    'GOL18' => 'هر گرم طلای ۱۸ عیار',
+    'MITHQAL' => 'هر مثقال طلا',
+    'EMAMI' => 'سکه امامی',
+    'AZADI' => 'سکه بهار آزادی',
+    'AZADI_HALF' => 'نیم‌سکه',
+    'AZADI_QUARTER' => 'ربع‌سکه',
+    'GERAMI' => 'سکه گرمی',
+    'XAG' => 'هر گرم نقره خالص',
+    'TOMAN' => 'تومان',
+    'RIAL' => 'ریال',
+    _ =>
+      currencyByCode(symbol)?.nameFa ??
+          cryptoBySymbol(symbol)?.nameFa ??
+          symbol,
+  };
+
+  String _formatConvertedNumber(double value) {
+    if (value == 0) return '0';
+    final decimals = value.abs() >= 100
+        ? 2
+        : value.abs() >= 1
+        ? 4
+        : 6;
+    var text = value.toStringAsFixed(decimals);
+    if (text.contains('.')) {
+      text = text
+          .replaceFirst(RegExp(r'0+$'), '')
+          .replaceFirst(RegExp(r'\.$'), '');
+    }
+    return text;
   }
 }

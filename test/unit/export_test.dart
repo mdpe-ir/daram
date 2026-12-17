@@ -97,6 +97,7 @@ void main() {
     );
     final debt = (await obligations.watch().first).single;
     await obligations.addPayment(debt.id, Rial(50000), range.start);
+    await obligations.addForgiveness(debt.id, Rial(30000), range.start);
     await assets.save(
       name: 'طلای پس‌انداز',
       kind: AssetKind.gold,
@@ -115,6 +116,11 @@ void main() {
     final tables = decoded['tables']! as Map<String, Object?>;
     expect(tables['accounts'], hasLength(1));
     expect(tables['transactions'], hasLength(1));
+    final paymentRows = tables['obligation_payments']! as List<dynamic>;
+    expect(
+      paymentRows.map((row) => (row as Map)['kind']),
+      unorderedEquals(['payment', 'forgiveness']),
+    );
 
     await accounts.create(
       bankId: 'blue',
@@ -134,7 +140,13 @@ void main() {
     expect(await accounts.list(), hasLength(1));
     final rows = await db.select(db.transactions).get();
     expect(rows.single.description, 'ناهار');
-    expect((await obligations.watch().first).single.remaining, Rial(250000));
+    expect((await obligations.watch().first).single.remaining, Rial(220000));
+    final restoredPayments = await obligations.watchPayments(debt.id).first;
+    expect(restoredPayments, hasLength(2));
+    expect(
+      restoredPayments.map((row) => row.kind),
+      unorderedEquals(['payment', 'forgiveness']),
+    );
     final asset = (await assets.watch().first).single;
     expect(asset.isMarketRate, isTrue);
     expect(
@@ -147,6 +159,42 @@ void main() {
       '1001',
     );
 
+    // Legacy backups omit `kind`; those rows restore as payments.
+    final legacy = jsonDecode(jsonEncode(decoded)) as Map<String, Object?>;
+    final legacyTables = legacy['tables']! as Map<String, Object?>;
+    for (final row in legacyTables['obligation_payments']! as List<dynamic>) {
+      (row as Map).remove('kind');
+    }
+    await exporter.restore(utf8.encode(jsonEncode(legacy)));
+    final legacyPayments = await db.select(db.obligationPayments).get();
+    expect(legacyPayments, hasLength(2));
+    expect(legacyPayments.map((row) => row.kind), everyElement('payment'));
+    expect((await obligations.watch().first).single.remaining, Rial(220000));
+
+    // Invalid kinds are rejected without changing existing rows.
+    final invalidKind = jsonDecode(jsonEncode(decoded)) as Map<String, Object?>;
+    final invalidTables = invalidKind['tables']! as Map<String, Object?>;
+    ((invalidTables['obligation_payments']! as List<dynamic>).first
+            as Map)['kind'] =
+        'refund';
+    await expectLater(
+      exporter.restore(utf8.encode(jsonEncode(invalidKind))),
+      throwsA(isA<ValidationException>()),
+    );
+    expect((await obligations.watch().first).single.remaining, Rial(220000));
+
+    // An explicitly null kind is invalid, not a legacy omission.
+    final nullKind = jsonDecode(jsonEncode(decoded)) as Map<String, Object?>;
+    final nullTables = nullKind['tables']! as Map<String, Object?>;
+    ((nullTables['obligation_payments']! as List<dynamic>).first
+            as Map)['kind'] =
+        null;
+    await expectLater(
+      exporter.restore(utf8.encode(jsonEncode(nullKind))),
+      throwsA(isA<ValidationException>()),
+    );
+    expect((await obligations.watch().first).single.remaining, Rial(220000));
+
     tables.remove('obligations');
     tables.remove('obligation_payments');
     tables.remove('asset_holdings');
@@ -156,6 +204,208 @@ void main() {
     expect(await assets.watch().first, isEmpty);
     expect(await accounts.list(), hasLength(1));
   });
+
+  test(
+    'backup round-trip restores asset obligation payment and forgiveness',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('2.25')!,
+      );
+      final assetDebt = (await obligations.watch().first).single;
+      await obligations.addAssetPayment(
+        assetDebt.id,
+        AssetQuantity.tryParse('0.5')!,
+        range.start,
+      );
+      await obligations.addAssetForgiveness(
+        assetDebt.id,
+        AssetQuantity.tryParse('0.25')!,
+        range.start,
+      );
+
+      final bytes = await exporter.backupJson();
+      final decoded = jsonDecode(utf8.decode(bytes)) as Map<String, Object?>;
+      final tables = decoded['tables']! as Map<String, Object?>;
+      final obligationRows = tables['obligations']! as List<dynamic>;
+      expect(obligationRows, hasLength(1));
+      final obligationRow = obligationRows.single as Map;
+      expect(obligationRow['amount_rial'], isNull);
+      expect(
+        obligationRow['quantity_micros'],
+        AssetQuantity.tryParse('2.25')!.micros,
+      );
+      final paymentRows = tables['obligation_payments']! as List<dynamic>;
+      expect(paymentRows, hasLength(2));
+      expect(
+        paymentRows.map((row) => (row as Map)['amount_rial']),
+        everyElement(isNull),
+      );
+      expect(
+        paymentRows.map((row) => (row as Map)['kind']),
+        unorderedEquals(['payment', 'forgiveness']),
+      );
+
+      await obligations.delete(assetDebt.id);
+      expect(await obligations.watch().first, isEmpty);
+      final summary = await exporter.restore(bytes);
+      expect(summary.rowCounts['obligations'], 1);
+      expect(summary.rowCounts['obligation_payments'], 2);
+
+      final restored = (await obligations.watch().first).single;
+      expect(restored.isAsset, isTrue);
+      expect(restored.quantity!.micros, AssetQuantity.tryParse('2.25')!.micros);
+      expect(
+        restored.paidQuantityMicros,
+        AssetQuantity.tryParse('0.5')!.micros,
+      );
+      expect(
+        restored.forgivenQuantityMicros,
+        AssetQuantity.tryParse('0.25')!.micros,
+      );
+      expect(
+        restored.remainingQuantityMicros,
+        AssetQuantity.tryParse('1.5')!.micros,
+      );
+      final restoredPayments = await obligations
+          .watchPayments(restored.id)
+          .first;
+      expect(restoredPayments, hasLength(2));
+      expect(
+        restoredPayments.map((row) => row.kind),
+        unorderedEquals(['payment', 'forgiveness']),
+      );
+    },
+  );
+
+  test(
+    'legacy backup without kind restores asset obligation rows as payments',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.currency,
+        currencyCode: 'USD',
+        quantity: AssetQuantity.tryParse('100')!,
+      );
+      final debt = (await obligations.watch().first).single;
+      await obligations.addAssetPayment(
+        debt.id,
+        AssetQuantity.tryParse('40')!,
+        range.start,
+      );
+      await obligations.addAssetForgiveness(
+        debt.id,
+        AssetQuantity.tryParse('10')!,
+        range.start,
+      );
+
+      final decoded = jsonDecode(
+        utf8.decode(await exporter.backupJson()),
+      ) as Map<String, Object?>;
+      final tables = decoded['tables']! as Map<String, Object?>;
+      for (final row in tables['obligation_payments']! as List<dynamic>) {
+        (row as Map).remove('kind');
+      }
+      await obligations.delete(debt.id);
+      await exporter.restore(utf8.encode(jsonEncode(decoded)));
+
+      final restored = (await obligations.watch().first).single;
+      expect(restored.isAsset, isTrue);
+      expect(restored.currencyCode, 'USD');
+      expect(restored.paidQuantityMicros, AssetQuantity.tryParse('50')!.micros);
+      expect(restored.forgivenQuantityMicros, 0);
+      expect(
+        restored.remainingQuantityMicros,
+        AssetQuantity.tryParse('50')!.micros,
+      );
+      final rows = await obligations.watchPayments(restored.id).first;
+      expect(rows, hasLength(2));
+      expect(rows.map((row) => row.kind), everyElement('payment'));
+    },
+  );
+
+  test(
+    'restore validates cash and asset payment rows and rejects mixed rows',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('2')!,
+      );
+      final assetDebt = (await obligations.watch().first).single;
+      await obligations.addAssetPayment(
+        assetDebt.id,
+        AssetQuantity.tryParse('1')!,
+        range.start,
+      );
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial(300000),
+      );
+      final cashDebt = (await obligations.watch().first).singleWhere(
+        (row) => row.isCash,
+      );
+      await obligations.addPayment(cashDebt.id, Rial(100000), range.start);
+
+      final decoded = jsonDecode(
+        utf8.decode(await exporter.backupJson()),
+      ) as Map<String, Object?>;
+      await exporter.restore(utf8.encode(jsonEncode(decoded)));
+      expect(
+        (await obligations.findById(assetDebt.id))!.remainingQuantityMicros,
+        AssetQuantity.tryParse('1')!.micros,
+      );
+      expect(
+        (await obligations.findById(cashDebt.id))!.remaining,
+        Rial(200000),
+      );
+
+      Map<String, Object?> copy() =>
+          jsonDecode(jsonEncode(decoded)) as Map<String, Object?>;
+
+      final mixed = copy();
+      final mixedTables = mixed['tables']! as Map<String, Object?>;
+      final mixedPayments =
+          mixedTables['obligation_payments']! as List<dynamic>;
+      final assetRow = mixedPayments.firstWhere(
+        (row) => (row as Map)['quantity_micros'] != null,
+      ) as Map;
+      assetRow['amount_rial'] = 1000;
+      await expectLater(
+        exporter.restore(utf8.encode(jsonEncode(mixed))),
+        throwsA(isA<ValidationException>()),
+      );
+      expect(
+        (await obligations.findById(assetDebt.id))!.remainingQuantityMicros,
+        AssetQuantity.tryParse('1')!.micros,
+      );
+
+      final missing = copy();
+      final missingTables = missing['tables']! as Map<String, Object?>;
+      final missingPayments =
+          missingTables['obligation_payments']! as List<dynamic>;
+      final cashRow = missingPayments.firstWhere(
+        (row) => (row as Map)['amount_rial'] != null,
+      ) as Map;
+      cashRow['amount_rial'] = null;
+      await expectLater(
+        exporter.restore(utf8.encode(jsonEncode(missing))),
+        throwsA(isA<ValidationException>()),
+      );
+      expect(
+        (await obligations.findById(cashDebt.id))!.remaining,
+        Rial(200000),
+      );
+    },
+  );
 
   test('invalid backups never touch existing data', () async {
     expect(

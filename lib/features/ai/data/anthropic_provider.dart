@@ -131,7 +131,12 @@ class AnthropicProvider implements AIProvider {
             case 'content_block_delta':
               final delta = decoded['delta'];
               if (delta is Map) {
-                if (delta['type'] == 'text_delta') {
+                if (delta['type'] == 'thinking_delta') {
+                  final thinking = delta['thinking'];
+                  if (thinking is String && thinking.isNotEmpty) {
+                    controller.add(AIStreamThinking(thinking));
+                  }
+                } else if (delta['type'] == 'text_delta') {
                   final text = delta['text'];
                   if (text is String && text.isNotEmpty) {
                     controller.add(AIStreamText(text));

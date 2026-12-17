@@ -660,6 +660,54 @@ void main() {
     },
   );
 
+  test(
+    'get_financial_overview includes forgiveness fields for cash and assets',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(1000000),
+      );
+      final cash = (await obligations.list()).single;
+      await obligations.recordPayment(
+        cash.id,
+        payment: Rial.fromToman(500000),
+        forgiveness: Rial.fromToman(100000),
+        date: CalendarDate(2026, 11, 6),
+      );
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('10')!,
+        rate: Rial.fromToman(1000000),
+        rateDate: DateTime.utc(2026, 11, 6),
+      );
+      final asset = (await obligations.list()).firstWhere((row) => row.isAsset);
+      await obligations.recordAssetPayment(
+        asset.id,
+        payment: AssetQuantity.tryParse('4')!,
+        forgiveness: AssetQuantity.tryParse('1')!,
+        date: CalendarDate(2026, 11, 6),
+      );
+
+      final result = await run('get_financial_overview', {'months': 6});
+      expect(result.ok, isTrue, reason: result.content);
+      final content = jsonDecode(result.content) as Map;
+      final overview = content['overview'] as Map;
+      final items = (overview['obligations'] as List).cast<Map>();
+      final cashItem = items.singleWhere((item) => item['id'] == cash.id);
+      expect(cashItem['paid_rial'], 5000000);
+      expect(cashItem['forgiven_rial'], 1000000);
+      expect(cashItem['remaining_rial'], 4000000);
+      final assetItem = items.singleWhere((item) => item['id'] == asset.id);
+      expect(assetItem['paid_quantity'], '4');
+      expect(assetItem['forgiven_quantity'], '1');
+      expect(assetItem['remaining_quantity'], '5');
+    },
+  );
+
   test('manage_transaction builds an update draft and keeps the id', () async {
     final transactions = TransactionRepository(db, OperationRepository(db));
     final account = (await accounts.list()).first;
@@ -889,6 +937,235 @@ void main() {
     expect(obligationFields['isReceivable'], isFalse);
     expect(obligationFields['amountRial'], 5000000);
   });
+
+  test(
+    'manage_obligation add_payment supports payment and forgiveness together',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(75000000),
+      );
+      final obligation = (await obligations.list()).single;
+      final result = await run('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_amount': 70000000,
+        'amount_unit': 'toman',
+        'forgiveness_amount': 5000000,
+      });
+      expect(result.ok, isTrue, reason: result.content);
+      final fields = result.pendingAction!.payload['fields'] as Map;
+      expect(fields['amountRial'], 700000000);
+      expect(fields['forgivenessRial'], 50000000);
+      final summary = result.pendingAction!.payload['summary'] as String;
+      expect(summary, contains('بخشودگی'));
+      expect(result.userMessage, contains('بخشودگی'));
+      expect(await db.select(db.obligationPayments).get(), isEmpty);
+    },
+  );
+
+  test('manage_obligation builds a forgiveness-only payment draft', () async {
+    final obligations = ObligationRepository(db);
+    await obligations.save(
+      counterparty: 'رضا',
+      isReceivable: false,
+      amount: Rial.fromToman(75000000),
+    );
+    final obligation = (await obligations.list()).single;
+    final result = await run('manage_obligation', {
+      'action': 'add_payment',
+      'obligation_id': obligation.id,
+      'forgiveness_amount': 5000000,
+      'amount_unit': 'toman',
+    });
+    expect(result.ok, isTrue, reason: result.content);
+    final fields = result.pendingAction!.payload['fields'] as Map;
+    expect(fields['forgivenessRial'], 50000000);
+    expect(fields['amountRial'], isNull);
+    final summary = result.pendingAction!.payload['summary'] as String;
+    expect(summary, contains('بخشودگی'));
+  });
+
+  test(
+    'manage_obligation rejects payment plus forgiveness above the remaining',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(75000000),
+      );
+      final obligation = (await obligations.list()).single;
+      final result = await run('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_amount': 74000000,
+        'amount_unit': 'toman',
+        'forgiveness_amount': 5000000,
+      });
+      expect(result.ok, isFalse);
+      expect(result.pendingAction, isNull);
+    },
+  );
+
+  test(
+    'manage_obligation asset add_payment supports forgiveness_quantity',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('10')!,
+      );
+      final obligation = (await obligations.list()).single;
+      final result = await run('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_quantity': 7,
+        'forgiveness_quantity': 1.5,
+      });
+      expect(result.ok, isTrue, reason: result.content);
+      final fields = result.pendingAction!.payload['fields'] as Map;
+      expect(fields['quantityMicros'], 7000000);
+      expect(fields['forgivenessQuantityMicros'], 1500000);
+      final summary = result.pendingAction!.payload['summary'] as String;
+      expect(summary, contains('بخشودگی'));
+    },
+  );
+
+  test(
+    'update_pending_draft revalidates obligation forgiveness amounts',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(75000000),
+      );
+      final obligation = (await obligations.list()).single;
+      final created = await run('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_amount': 70000000,
+        'amount_unit': 'toman',
+        'forgiveness_amount': 5000000,
+      });
+      final actionId = await persistDraft(created);
+      final updated = await run('update_pending_draft', {
+        'action_id': actionId,
+        'changes': {'forgiveness_amount': 4000000},
+      });
+      expect(updated.ok, isTrue, reason: updated.content);
+      final stored = (await chat.findPendingAction(actionId))!;
+      final fields = stored.payload['fields'] as Map;
+      expect(fields['amountRial'], 700000000);
+      expect(fields['forgivenessRial'], 40000000);
+
+      final rejected = await run('update_pending_draft', {
+        'action_id': actionId,
+        'changes': {'forgiveness_amount': 5000001},
+      });
+      expect(rejected.ok, isFalse);
+      final unchanged = (await chat.findPendingAction(actionId))!;
+      expect(
+        (unchanged.payload['fields'] as Map)['forgivenessRial'],
+        40000000,
+      );
+    },
+  );
+
+  test(
+    'manage_obligation rejects editing below paid plus forgiven for cash and asset',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(75000000),
+      );
+      final cash = (await obligations.list()).single;
+      await obligations.recordPayment(
+        cash.id,
+        payment: Rial.fromToman(70000000),
+        forgiveness: Rial.fromToman(5000000),
+        date: CalendarDate(2026, 11, 6),
+      );
+      final cashResult = await run('manage_obligation', {
+        'action': 'update',
+        'obligation_id': cash.id,
+        'amount': 74999999,
+        'amount_unit': 'toman',
+      });
+      expect(cashResult.ok, isFalse);
+      expect(
+        cashResult.content,
+        contains('مجموع پرداخت‌ها و بخشودگی‌ها'),
+      );
+
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('10')!,
+      );
+      final asset = (await obligations.list()).firstWhere((row) => row.isAsset);
+      await obligations.recordAssetPayment(
+        asset.id,
+        payment: AssetQuantity.tryParse('7')!,
+        forgiveness: AssetQuantity.tryParse('1.5')!,
+        date: CalendarDate(2026, 11, 6),
+      );
+      final assetResult = await run('manage_obligation', {
+        'action': 'update',
+        'obligation_id': asset.id,
+        'quantity': 8.4,
+      });
+      expect(assetResult.ok, isFalse);
+      expect(
+        assetResult.content,
+        contains('مجموع پرداخت‌ها و بخشودگی‌ها'),
+      );
+    },
+  );
+
+  test(
+    'update_pending_draft revalidates asset obligation forgiveness quantities',
+    () async {
+      final obligations = ObligationRepository(db);
+      await obligations.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('10')!,
+      );
+      final obligation = (await obligations.list()).single;
+      final created = await run('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_quantity': 7,
+        'forgiveness_quantity': 1.5,
+      });
+      final actionId = await persistDraft(created);
+      final updated = await run('update_pending_draft', {
+        'action_id': actionId,
+        'changes': {'forgiveness_quantity': 1},
+      });
+      expect(updated.ok, isTrue, reason: updated.content);
+      final stored = (await chat.findPendingAction(actionId))!;
+      final fields = stored.payload['fields'] as Map;
+      expect(fields['quantityMicros'], 7000000);
+      expect(fields['forgivenessQuantityMicros'], 1000000);
+
+      final rejected = await run('update_pending_draft', {
+        'action_id': actionId,
+        'changes': {'forgiveness_quantity': 3.5},
+      });
+      expect(rejected.ok, isFalse);
+    },
+  );
 
   test('update_settings reports an immediate settings change', () async {
     final result = await run('update_settings', {

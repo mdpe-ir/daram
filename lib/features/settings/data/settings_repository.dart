@@ -21,12 +21,14 @@ class SettingsRepository {
   static const _currencyKey = 'settings.currency_unit';
   static const _digitsKey = 'settings.persian_digits';
   static const _onboardingKey = 'settings.onboarding_complete';
+  static const _marketRefreshMinutesKey = 'settings.market_refresh_minutes';
   static const _providerKey = 'ai.provider';
   static const _baseUrlKey = 'ai.base_url';
   static const _modelKey = 'ai.model';
   static const _timeoutKey = 'ai.timeout_seconds';
   static const _toolModeKey = 'ai.tool_mode';
   static const _maxTokensKey = 'ai.max_tokens';
+  static const _reasoningEffortKey = 'ai.reasoning_effort';
   static const _aiLogsKey = 'ai.diagnostics';
 
   bool get smsAiEnabled => _prefs.getBool('sms.ai_enabled') ?? false;
@@ -81,6 +83,7 @@ class SettingsRepository {
       timeoutSeconds: _prefs.getInt(_timeoutKey) ?? 90,
       toolMode: AIToolMode.fromStorage(_prefs.getString(_toolModeKey) ?? ''),
       maxTokens: _prefs.getInt(_maxTokensKey) ?? 2048,
+      reasoningEffort: _prefs.getString(_reasoningEffortKey),
     );
     return AppSettings(
       themeMode: _themeModeFromStorage(_prefs.getString(_themeKey)),
@@ -91,7 +94,14 @@ class SettingsRepository {
       onboardingComplete: _prefs.getBool(_onboardingKey) ?? false,
       aiConfig: config,
       hasApiKey: apiKey.trim().isNotEmpty,
+      marketRefreshMinutes:
+          _prefs.getInt(_marketRefreshMinutesKey) ??
+          AppSettings.defaultMarketRefreshMinutes,
     );
+  }
+
+  Future<void> saveMarketRefreshMinutes(int minutes) async {
+    await _prefs.setInt(_marketRefreshMinutesKey, minutes);
   }
 
   Future<void> saveTheme(ThemeMode mode) async {
@@ -117,6 +127,12 @@ class SettingsRepository {
     await _prefs.setInt(_timeoutKey, config.timeoutSeconds);
     await _prefs.setString(_toolModeKey, config.toolMode.name);
     await _prefs.setInt(_maxTokensKey, config.maxTokens);
+    final effort = config.normalizedReasoningEffort;
+    if (effort == null) {
+      await _prefs.remove(_reasoningEffortKey);
+    } else {
+      await _prefs.setString(_reasoningEffortKey, effort);
+    }
     if (apiKey != null && apiKey.trim().isNotEmpty) {
       await _keys.write(apiKey.trim(), scope: config.provider.name);
     }

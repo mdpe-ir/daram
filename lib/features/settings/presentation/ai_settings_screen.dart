@@ -27,10 +27,13 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
   late AIProviderKind _provider;
   late AIToolMode _toolMode;
   late int _timeout;
+  String? _reasoningEffort;
   late final TextEditingController _baseUrl;
   late final TextEditingController _model;
   final _apiKey = TextEditingController();
-  final Map<AIProviderKind, ({String baseUrl, String model})> _drafts = {};
+  final Map<AIProviderKind, ({String baseUrl, String model, String? effort})>
+  _drafts = {};
+  final Map<AIProviderKind, List<AIModelOption>> _catalogByProvider = {};
 
   String? _storedKey;
   bool _obscureKey = true;
@@ -52,6 +55,16 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
     return value.isEmpty ? _provider.defaultModel : value;
   }
 
+  AIModelOption? get _selectedModelOption {
+    final list = _catalogByProvider[_provider];
+    if (list == null) return null;
+    final target = _selectedModel;
+    for (final item in list) {
+      if (item.id == target) return item;
+    }
+    return null;
+  }
+
   String get _keyHint => switch (_provider) {
     AIProviderKind.openCode || AIProviderKind.openCodeGo => 'oc_sk_...',
     AIProviderKind.anthropic => 'sk-ant-...',
@@ -66,6 +79,7 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
     _provider = config.provider;
     _toolMode = config.toolMode;
     _timeout = config.timeoutSeconds;
+    _reasoningEffort = config.normalizedReasoningEffort;
     _baseUrl = TextEditingController(
       text: config.provider.usesManagedEndpoint
           ? config.provider.defaultBaseUrl
@@ -74,6 +88,9 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
     _model = TextEditingController(text: config.model);
     _storedKey = config.apiKey.trim().isEmpty ? null : config.apiKey;
     unawaited(_loadStoredKey(_provider));
+    if (_provider.isOpenCode) {
+      unawaited(_preloadCatalog(_provider));
+    }
   }
 
   @override
@@ -97,9 +114,28 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
     setState(() => _storedKey = key);
   }
 
+  Future<void> _preloadCatalog(AIProviderKind provider) async {
+    if (!provider.isOpenCode || _catalogByProvider.containsKey(provider)) {
+      return;
+    }
+    try {
+      final models = await ref
+          .read(openCodeModelsProvider)
+          .list(_buildConfigFor(provider));
+      if (!mounted) return;
+      setState(() => _catalogByProvider[provider] = models);
+    } on Object {
+      // Silent preload failure is fine; user can tap "انتخاب مدل" explicitly.
+    }
+  }
+
   void _applyProvider(AIProviderKind provider) {
     if (provider == _provider) return;
-    _drafts[_provider] = (baseUrl: _baseUrl.text, model: _model.text);
+    _drafts[_provider] = (
+      baseUrl: _baseUrl.text,
+      model: _model.text,
+      effort: _reasoningEffort,
+    );
     final draft = _drafts[provider];
     setState(() {
       _provider = provider;
@@ -107,20 +143,24 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
           ? provider.defaultBaseUrl
           : (draft?.baseUrl ?? provider.defaultBaseUrl);
       _model.text = draft?.model ?? provider.defaultModel;
+      _reasoningEffort = draft?.effort;
       _apiKey.clear();
       _storedKey = null;
       _result = null;
     });
     unawaited(_loadStoredKey(provider));
+    if (provider.isOpenCode) {
+      unawaited(_preloadCatalog(provider));
+    }
   }
 
-  AIConfig _buildConfig() {
+  AIConfig _buildConfigFor(AIProviderKind provider) {
     final enteredKey = _apiKey.text.trim();
     final storedKey = (_storedKey ?? '').trim();
     return AIConfig(
-      provider: _provider,
-      baseUrl: _provider.usesManagedEndpoint
-          ? _provider.defaultBaseUrl
+      provider: provider,
+      baseUrl: provider.usesManagedEndpoint
+          ? provider.defaultBaseUrl
           : _baseUrl.text.trim(),
       model: _selectedModel,
       apiKey: enteredKey.isNotEmpty ? enteredKey : storedKey,
@@ -128,8 +168,11 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
       toolMode: _toolMode,
       maxTokens: _current.maxTokens,
       temperature: _current.temperature,
+      reasoningEffort: _reasoningEffort,
     );
   }
+
+  AIConfig _buildConfig() => _buildConfigFor(_provider);
 
   Future<void> _test() async {
     final config = _buildConfig();
@@ -160,12 +203,16 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
       _result = null;
     });
     try {
-      final models = await ref.read(openCodeModelsProvider).list(config);
+      final catalog = ref.read(openCodeModelsProvider)..clearCache();
+      final models = await catalog.list(config);
       if (!mounted) return;
       // Stop the field's loading spinner before the picker sheet animates in;
       // otherwise the indeterminate spinner keeps pumpAndSettle (and the UI)
       // busy underneath the sheet.
-      setState(() => _loadingModels = false);
+      setState(() {
+        _loadingModels = false;
+        _catalogByProvider[_provider] = models;
+      });
       if (models.isEmpty) {
         setState(
           () => _result = const AIConnectionResult.failure(
@@ -190,6 +237,13 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
       if (picked == null || !mounted) return;
       setState(() {
         _model.text = picked.id;
+        if (picked.supportsReasoning == false) {
+          _reasoningEffort = null;
+        } else if (picked.reasoningEfforts.isNotEmpty &&
+            _reasoningEffort != null &&
+            !picked.reasoningEfforts.contains(_reasoningEffort)) {
+          _reasoningEffort = null;
+        }
         _result = null;
       });
     } on AppException catch (error) {
@@ -415,6 +469,7 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
             _ManagedModelCard(
               provider: _provider,
               model: _selectedModel,
+              option: _selectedModelOption,
               loading: _loadingModels,
               onTap: _loadingModels ? null : _pickModel,
             ),
@@ -423,6 +478,12 @@ class _AISettingsScreenState extends ConsumerState<AISettingsScreen> {
               'آدرس سرویس ثابت است و خودکار تنظیم می‌شود. اگر مدل را تغییر ندادی، مدل پیش‌فرض استفاده می‌شود.',
               style: Theme.of(context).textTheme.labelSmall
                   ?.copyWith(color: colors.textMuted, height: 1.7),
+            ),
+            const SizedBox(height: 14),
+            _ThinkingEffortSelector(
+              option: _selectedModelOption,
+              effort: _reasoningEffort,
+              onChanged: (value) => setState(() => _reasoningEffort = value),
             ),
           ] else ...[
             const SizedBox(height: 14),
@@ -663,18 +724,22 @@ class _ManagedModelCard extends StatelessWidget {
   const _ManagedModelCard({
     required this.provider,
     required this.model,
+    required this.option,
     required this.loading,
     required this.onTap,
   });
 
   final AIProviderKind provider;
   final String model;
+  final AIModelOption? option;
   final bool loading;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.daram;
+    final cost = option?.formatCostFa();
+    final efforts = option?.reasoningEfforts ?? const <String>[];
     return Material(
       color: colors.surface,
       borderRadius: BorderRadius.circular(16),
@@ -711,12 +776,23 @@ class _ManagedModelCard extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     Text(
-                      'انتخاب از کاتالوگ زنده',
+                      cost ?? 'انتخاب از کاتالوگ زنده',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: colors.textMuted),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: option?.isFree == true
+                            ? colors.income
+                            : colors.textMuted,
+                      ),
                     ),
+                    if (efforts.isNotEmpty)
+                      Text(
+                        'تفکر: ${isolateLtr(efforts.join(' · '))}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall
+                            ?.copyWith(color: colors.accent),
+                      ),
                   ],
                 ),
               ),
@@ -739,6 +815,100 @@ class _ManagedModelCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ThinkingEffortSelector extends StatelessWidget {
+  const _ThinkingEffortSelector({
+    required this.option,
+    required this.effort,
+    required this.onChanged,
+  });
+
+  final AIModelOption? option;
+  final String? effort;
+  final ValueChanged<String?> onChanged;
+
+  static const _fallbackEfforts = <String>[
+    'none',
+    'minimal',
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.daram;
+    if (option?.supportsReasoning == false) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: colors.surfaceMuted,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colors.border),
+        ),
+        child: Row(
+          children: [
+            Icon(LucideIcons.brain, size: 16, color: colors.textMuted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'این مدل از قابلیت تفکر (Thinking) پشتیبانی نمی‌کند.',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colors.textMuted),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final modelEfforts = option?.reasoningEfforts ?? const <String>[];
+    final choices = modelEfforts.isNotEmpty
+        ? modelEfforts
+        : (option?.supportsReasoning == true &&
+                  option?.supportsReasoningToggle == true &&
+                  modelEfforts.isEmpty)
+        ? const ['none', 'low', 'medium', 'high']
+        : _fallbackEfforts;
+    final current = effort != null && choices.contains(effort) ? effort : '';
+    final defaultHint = option?.defaultReasoningEffort != null
+        ? 'پیش‌فرض مدل (${option!.defaultReasoningEffort})'
+        : 'پیش‌فرض مدل';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _FieldLabel('سطح تفکر مدل (Thinking Effort)'),
+        DropdownButtonFormField<String>(
+          key: ValueKey('effort-$current-${choices.join(',')}'),
+          initialValue: current,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            prefixIcon: Icon(LucideIcons.brain, size: 17),
+          ),
+          items: [
+            DropdownMenuItem<String>(value: '', child: Text(defaultHint)),
+            for (final item in choices)
+              DropdownMenuItem<String>(
+                value: item,
+                child: Text(reasoningEffortLabelFa(item)),
+              ),
+          ],
+          onChanged: (value) =>
+              onChanged(value == null || value.isEmpty ? null : value),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'سطح بالاتر باعث تفکر دقیق‌تر و نمایش فکرهای مدل پیش از پاسخ می‌شود (و مصرف توکن را بالا می‌برد).',
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: colors.textMuted, height: 1.6),
+        ),
+      ],
     );
   }
 }
@@ -886,13 +1056,68 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          Text(
-                                            model.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyMedium,
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  model.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodyMedium,
+                                                ),
+                                              ),
+                                              if (model.formatCostFa(
+                                                    compact: true,
+                                                  )
+                                                  case final cost?) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: model.isFree
+                                                        ? colors.income
+                                                              .withValues(
+                                                                alpha: 0.14,
+                                                              )
+                                                        : colors.surface,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          8,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: model.isFree
+                                                          ? colors.income
+                                                                .withValues(
+                                                                  alpha: 0.35,
+                                                                )
+                                                          : colors.border,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    cost,
+                                                    textDirection:
+                                                        TextDirection.ltr,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .labelSmall
+                                                        ?.copyWith(
+                                                          color: model.isFree
+                                                              ? colors.income
+                                                              : colors
+                                                                    .textSecondary,
+                                                          fontSize: 10.5,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
                                           ),
                                           const SizedBox(height: 2),
                                           Text(
@@ -900,10 +1125,15 @@ class _ModelPickerSheetState extends State<_ModelPickerSheet> {
                                               model.id,
                                               if (model.contextWindow != null)
                                                 '${PersianDigits.toPersian('${model.contextWindow! ~/ 1000}')}K context',
+                                              if (model.reasoningEfforts.isNotEmpty)
+                                                'تفکر: ${model.reasoningEfforts.join('/')}'
+                                              else if (model.supportsReasoning ==
+                                                  true)
+                                                'پشتیبانی از تفکر',
                                               if (model.supportsTools == false)
                                                 'بدون ابزار بومی',
                                             ].join(' · '),
-                                            maxLines: 1,
+                                            maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: Theme.of(context)
                                                 .textTheme

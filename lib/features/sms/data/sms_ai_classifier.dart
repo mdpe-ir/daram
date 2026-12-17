@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../ai/domain/ai_models.dart';
 import '../../ai/domain/ai_provider.dart';
 import '../domain/sms_message.dart';
+import 'sms_text_sanitizer.dart';
 
 class SmsAiClassifier {
   const SmsAiClassifier(this.provider, this.config);
@@ -79,15 +80,7 @@ class SmsAiClassifier {
         final slot = row['slot'];
         final multiplier = row['multiplier'];
         final category = row['categoryId'];
-        final description = row['description'];
-        final label = description is String ? description.trim() : '';
-        final safeLabel =
-            label.isNotEmpty &&
-                label.runes.length <= 60 &&
-                RegExp(r'^[؀-ۿ‌ ]+$').hasMatch(label) &&
-                !RegExp(r'[۰-۹٠-٩]|رمز|محرمانه').hasMatch(label)
-            ? label
-            : null;
+        final safeLabel = sanitizeSmsDescription(row['description']);
         final known = samples[id]!.$2;
         if (known == null &&
             kind != 'ignore' &&

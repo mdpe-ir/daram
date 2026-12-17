@@ -136,6 +136,13 @@ class SmsReviewRepository {
         _db.smsSuggestions,
       )..where((row) => row.receivedAt.isBiggerOrEqualValue(since))).get();
 
+  Future<List<SmsSuggestionRow>> confirmedHistory({int limit = 30}) =>
+      (_db.select(_db.smsSuggestions)
+            ..where((row) => row.status.equals('confirmed'))
+            ..orderBy([(row) => OrderingTerm.desc(row.receivedAt)])
+            ..limit(limit))
+          .get();
+
   /// Finds a suggestion regardless of its status (used by chat cards).
   Future<SmsSuggestionRow?> find(String id) => (_db.select(
     _db.smsSuggestions,

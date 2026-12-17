@@ -167,6 +167,7 @@ class ConfirmationService {
           DaramTool.dismissSmsSuggestion ||
           DaramTool.updatePendingDraft ||
           DaramTool.cancelPendingDraft ||
+          DaramTool.getMarketRates ||
           DaramTool.updateSettings ||
           null:
         throw const ValidationException('این پیش‌نویس قابل تأیید نیست.');
@@ -352,23 +353,86 @@ class ConfirmationService {
         if (obligationId == null) {
           throw const ValidationException('شناسه طلب/بدهی مشخص نیست.');
         }
-        await _obligations.addPayment(
-          obligationId,
-          _money(fields, 'amountRial'),
-          _date(fields, 'date'),
-        );
+        final quantityMicros = fields['quantityMicros'];
+        final forgivenessQuantityMicros = fields['forgivenessQuantityMicros'];
+        if (quantityMicros != null || forgivenessQuantityMicros != null) {
+          if (quantityMicros != null && quantityMicros is! int) {
+            throw const ValidationException('مقدار پرداخت معتبر نیست.');
+          }
+          if (forgivenessQuantityMicros != null &&
+              forgivenessQuantityMicros is! int) {
+            throw const ValidationException('مقدار بخشودگی معتبر نیست.');
+          }
+          final payment = quantityMicros is int && quantityMicros > 0
+              ? AssetQuantity.fromMicros(quantityMicros)
+              : null;
+          final forgiveness =
+              forgivenessQuantityMicros is int && forgivenessQuantityMicros > 0
+              ? AssetQuantity.fromMicros(forgivenessQuantityMicros)
+              : null;
+          await _obligations.recordAssetPayment(
+            obligationId,
+            payment: payment,
+            forgiveness: forgiveness,
+            date: _date(fields, 'date'),
+          );
+        } else {
+          await _obligations.recordPayment(
+            obligationId,
+            payment: fields['amountRial'] == null
+                ? null
+                : _money(fields, 'amountRial'),
+            forgiveness: fields['forgivenessRial'] == null
+                ? null
+                : _money(fields, 'forgivenessRial'),
+            date: _date(fields, 'date'),
+          );
+        }
       case 'create' || 'update':
-        final amount = _money(fields, 'amountRial');
-        await _obligations.save(
-          id: action == 'create' ? null : _requireId(payload),
-          counterparty: (fields['counterparty'] ?? '') as String,
-          isReceivable: fields['isReceivable'] == true,
-          amount: amount,
-          dueDate: fields['dueDate'] == null
-              ? null
-              : CalendarDate.parseIso(fields['dueDate'] as String),
-          note: fields['note'] as String?,
-        );
+        final assetKindName = fields['assetKind'] as String?;
+        final assetKind = assetKindName == null
+            ? null
+            : AssetKind.values.firstWhere(
+                (item) => item.name == assetKindName,
+                orElse: () => AssetKind.currency,
+              );
+        if (assetKind == null) {
+          final amount = _money(fields, 'amountRial');
+          await _obligations.save(
+            id: action == 'create' ? null : _requireId(payload),
+            counterparty: (fields['counterparty'] ?? '') as String,
+            isReceivable: fields['isReceivable'] == true,
+            amount: amount,
+            dueDate: fields['dueDate'] == null
+                ? null
+                : CalendarDate.parseIso(fields['dueDate'] as String),
+            note: fields['note'] as String?,
+          );
+        } else {
+          final quantityMicros = fields['quantityMicros'];
+          if (quantityMicros is! int) {
+            throw const ValidationException('مقدار طلب/بدهی معتبر نیست.');
+          }
+          final rateRial = fields['rateRial'];
+          final rateDateRaw = fields['rateDate'] as String?;
+          await _obligations.save(
+            id: action == 'create' ? null : _requireId(payload),
+            counterparty: (fields['counterparty'] ?? '') as String,
+            isReceivable: fields['isReceivable'] == true,
+            assetKind: assetKind,
+            currencyCode: fields['currencyCode'] as String?,
+            quantity: AssetQuantity.fromMicros(quantityMicros),
+            rate: rateRial is int ? Rial(rateRial) : null,
+            rateDate: rateRial == null || rateDateRaw == null
+                ? null
+                : DateTime.parse(rateDateRaw),
+            isMarketRate: fields['isMarketRate'] == true && rateRial != null,
+            dueDate: fields['dueDate'] == null
+                ? null
+                : CalendarDate.parseIso(fields['dueDate'] as String),
+            note: fields['note'] as String?,
+          );
+        }
       default:
         throw const ValidationException('عملیات طلب/بدهی شناخته نشد.');
     }

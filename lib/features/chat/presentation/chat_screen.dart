@@ -123,7 +123,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (previous == null) return;
       final newMessage = next.messages.length != previous.messages.length;
       final newText =
-          next.streamingText.length != previous.streamingText.length;
+          next.streamingText.length != previous.streamingText.length ||
+          next.streamingThinking.length != previous.streamingThinking.length;
       if (newMessage || newText) {
         _lastMessageCount = next.messages.length;
         _scheduleScroll(force: newMessage);
@@ -139,6 +140,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ) {
       if (previous != next) {
         ref.read(smsChatFocusProvider.notifier).clear();
+        ref.read(chatControllerProvider.notifier).clearReplyTo();
+      }
+    });
+
+    ref.listen<SmsChatFocus>(smsChatFocusProvider, (_, next) {
+      if (next.hasContent && ref.read(chatControllerProvider).replyTo != null) {
         ref.read(chatControllerProvider.notifier).clearReplyTo();
       }
     });
@@ -250,6 +257,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         if (index >= state.messages.length) {
                           return _StreamingMessage(
                             text: state.streamingText,
+                            thinking: state.streamingThinking,
+                            status: state.streamingStatus,
                             onStop: () => ref
                                 .read(chatControllerProvider.notifier)
                                 .stop(),
@@ -286,6 +295,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               .confirmAll(message.id),
                           onReply: () {
                             HapticFeedback.selectionClick();
+                            ref.read(smsChatFocusProvider.notifier).clear();
                             ref
                                 .read(chatControllerProvider.notifier)
                                 .replyTo(message);
@@ -803,6 +813,8 @@ class _AssistantBubble extends StatelessWidget {
     final reports = _reportPayloadsOf(message);
     final smsIds = _smsIdsOf(message);
     final pending = actions.where((action) => action.isPending).toList();
+    final rawThinking = message.metadata['thinking'];
+    final thinking = rawThinking is String ? rawThinking.trim() : '';
 
     return Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 2),
@@ -821,6 +833,15 @@ class _AssistantBubble extends StatelessWidget {
               // the assistant turn hugs the avatar side of the thread.
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                if (thinking.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _ThinkingPanel(
+                      thinking: thinking,
+                      streaming: false,
+                      initiallyExpanded: false,
+                    ),
+                  ),
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 15,
@@ -1075,14 +1096,22 @@ class _InfoMessage extends StatelessWidget {
 }
 
 class _StreamingMessage extends StatelessWidget {
-  const _StreamingMessage({required this.text, required this.onStop});
+  const _StreamingMessage({
+    required this.text,
+    required this.thinking,
+    this.status,
+    required this.onStop,
+  });
 
   final String text;
+  final String thinking;
+  final String? status;
   final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.daram;
+    final isThinkingActive = thinking.isNotEmpty && text.isEmpty;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Row(
@@ -1093,43 +1122,173 @@ class _StreamingMessage extends StatelessWidget {
           const DaramMark(size: 26),
           const SizedBox(width: 8),
           Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-              decoration: BoxDecoration(
-                color: colors.chatAssistant,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(6),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(18),
-                ),
-                border: Border.all(color: colors.border),
-              ),
-              child: text.isEmpty
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _TypingDots(color: colors.textMuted),
-                        const SizedBox(width: 10),
-                        Text(
-                          FaStrings.thinking,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: colors.textMuted),
-                        ),
-                      ],
-                    )
-                  : MarkdownBody(
-                      data: text,
-                      selectable: false,
-                      styleSheet:
-                          MarkdownStyleSheet.fromTheme(Theme.of(context))
-                              .copyWith(
-                                p: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(height: 1.85),
-                              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (thinking.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: _ThinkingPanel(
+                      thinking: thinking,
+                      streaming: isThinkingActive,
+                      initiallyExpanded: true,
                     ),
+                  ),
+                if (text.isNotEmpty || thinking.isEmpty || status != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.chatAssistant,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(6),
+                        topRight: Radius.circular(18),
+                        bottomLeft: Radius.circular(18),
+                        bottomRight: Radius.circular(18),
+                      ),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: text.isNotEmpty
+                        ? MarkdownBody(
+                            data: text,
+                            selectable: false,
+                            styleSheet:
+                                MarkdownStyleSheet.fromTheme(Theme.of(context))
+                                    .copyWith(
+                                      p: Theme.of(context).textTheme.bodyMedium
+                                          ?.copyWith(height: 1.85),
+                                    ),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _TypingDots(color: colors.textMuted),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  status ?? 'در حال اتصال و آماده‌سازی پاسخ…',
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(color: colors.textMuted),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+              ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ThinkingPanel extends StatefulWidget {
+  const _ThinkingPanel({
+    required this.thinking,
+    required this.streaming,
+    required this.initiallyExpanded,
+  });
+
+  final String thinking;
+  final bool streaming;
+  final bool initiallyExpanded;
+
+  @override
+  State<_ThinkingPanel> createState() => _ThinkingPanelState();
+}
+
+class _ThinkingPanelState extends State<_ThinkingPanel> {
+  late bool _expanded = widget.initiallyExpanded;
+  bool _userToggled = false;
+
+  @override
+  void didUpdateWidget(covariant _ThinkingPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_userToggled && oldWidget.streaming && !widget.streaming) {
+      // Auto-collapse once final answer starts streaming unless user toggled it.
+      _expanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.daram;
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surfaceMuted,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() {
+              _userToggled = true;
+              _expanded = !_expanded;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    LucideIcons.brain,
+                    size: 14,
+                    color: widget.streaming ? colors.accent : colors.textMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      widget.streaming
+                          ? 'مدل در حال تفکر است…'
+                          : 'فرآیند تفکر مدل',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: widget.streaming
+                            ? colors.accent
+                            : colors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (widget.streaming) ...[
+                    _TypingDots(color: colors.accent),
+                    const SizedBox(width: 6),
+                  ],
+                  Icon(
+                    _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+                    size: 15,
+                    color: colors.textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Container(
+              constraints: const BoxConstraints(maxHeight: 240),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: colors.divider)),
+              ),
+              child: SingleChildScrollView(
+                reverse: widget.streaming,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                child: SelectableText(
+                  widget.thinking,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.textSecondary,
+                    height: 1.65,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1243,8 +1402,10 @@ class _Composer extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (replyTo != null) _ReplyBar(message: replyTo),
-            if (focus.hasContent) _SmsFocusBar(focus: focus),
+            if (replyTo != null)
+              _ReplyBar(message: replyTo)
+            else if (focus.hasContent)
+              _SmsFocusBar(focus: focus),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [

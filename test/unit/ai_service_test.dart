@@ -230,6 +230,124 @@ void main() {
     );
   });
 
+  test(
+    'structured context snapshots are rendered in provider history',
+    () async {
+      final provider = _ScriptedProvider([
+        [const AIStreamText('باشه.'), const AIStreamDone()],
+      ]);
+      final service = AIChatService(
+        providers: _FakeRegistry(provider),
+        tools: tools,
+        executor: executor,
+      );
+      final history = [
+        ChatMessage(
+          id: 'u1',
+          sessionId: 'session-1',
+          role: ChatRole.user,
+          content: 'سؤال قبلی',
+          type: ChatMessageType.text,
+          metadata: const {
+            'replyToContext': 'REPLY_CONTEXT_SNAPSHOT',
+            'smsFocusContext': 'SMS_FOCUS_SNAPSHOT',
+          },
+          createdAt: DateTime.utc(2026, 11, 6, 10),
+        ),
+        ChatMessage(
+          id: 'a1',
+          sessionId: 'session-1',
+          role: ChatRole.assistant,
+          content: 'پاسخ قبلی',
+          type: ChatMessageType.text,
+          metadata: const {
+            'smsSuggestionSummaries': [
+              '- suggestion_id: `sms-1` | توضیح: پارکینگ',
+            ],
+            'pendingActionSummaries': [
+              '- action_id: `action-1` | عنوان: هزینه جدید',
+            ],
+            'reports': [
+              {'title': 'گزارش قبلی'},
+            ],
+          },
+          createdAt: DateTime.utc(2026, 11, 6, 11),
+        ),
+      ];
+
+      await service
+          .run(
+            config: config(AIToolMode.native),
+            systemPrompt: 'system',
+            history: history,
+            userMessage: 'سؤال جدید',
+            sessionId: 'session-1',
+            defaultCurrency: CurrencyUnit.toman,
+          )
+          .toList();
+
+      final sent = provider.lastMessages!;
+      expect(sent.map((message) => message.role).toList(), [
+        AIRole.system,
+        AIRole.user,
+        AIRole.assistant,
+        AIRole.user,
+      ]);
+      expect(sent[0].content, 'system');
+      expect(sent[1].content, contains('REPLY_CONTEXT_SNAPSHOT'));
+      expect(sent[1].content, contains('SMS_FOCUS_SNAPSHOT'));
+      expect(sent[1].content, contains('سؤال قبلی'));
+      expect(sent[2].content, contains('sms-1'));
+      expect(sent[2].content, contains('پارکینگ'));
+      expect(sent[2].content, contains('action-1'));
+      expect(sent[2].content, contains('هزینه جدید'));
+      expect(sent[2].content, contains('گزارش قبلی'));
+      expect(sent[3].content, 'سؤال جدید');
+    },
+  );
+
+  test('consecutive user messages merge into one history message', () async {
+    final provider = _ScriptedProvider([
+      [const AIStreamText('باشه.'), const AIStreamDone()],
+    ]);
+    final service = AIChatService(
+      providers: _FakeRegistry(provider),
+      tools: tools,
+      executor: executor,
+    );
+    final history = [
+      ChatMessage(
+        id: 'u1',
+        sessionId: 'session-1',
+        role: ChatRole.user,
+        content: 'پیام اول',
+        type: ChatMessageType.text,
+        metadata: const {'replyToContext': 'REPLY_CONTEXT_ONE'},
+        createdAt: DateTime.utc(2026, 11, 6, 10),
+      ),
+    ];
+
+    await service
+        .run(
+          config: config(AIToolMode.native),
+          systemPrompt: 'system',
+          history: history,
+          userMessage: 'پیام فعلی',
+          sessionId: 'session-1',
+          defaultCurrency: CurrencyUnit.toman,
+        )
+        .toList();
+
+    final sent = provider.lastMessages!;
+    expect(sent, hasLength(2));
+    expect(sent[0].role, AIRole.system);
+    expect(sent[1].role, AIRole.user);
+    expect(sent[1].content, contains('REPLY_CONTEXT_ONE'));
+    expect(sent[1].content, contains('پیام اول'));
+    expect(sent[1].content, contains('پیام فعلی'));
+    expect(sent[1].content, contains('پیام اول\n\nپیام فعلی'));
+  });
+
   test('JSON fallback parses the envelope and creates a draft', () async {
     final envelope = {
       'message': 'هزینه ناهار آماده شد؛ تأیید می‌کنی؟',
@@ -388,5 +506,205 @@ void main() {
     expect(completed.text, contains('تأیید'));
     expect(completed.actions, isEmpty);
     expect(await db.select(db.transactions).get(), isEmpty);
+  });
+
+  test('review_sms_suggestions filters by date so cards match text', () async {
+    final account = (await db.select(db.accounts).get()).single;
+    await db
+        .into(db.smsSuggestions)
+        .insert(
+          SmsSuggestionsCompanion.insert(
+            id: 'sms-yesterday',
+            sender: '1001',
+            receivedAt: DateTime.utc(2026, 11, 5, 10),
+            template: 'برداشت: [n0] ریال',
+            payload: jsonEncode({
+              'type': 'expense',
+              'amountRial': 1500000,
+              'accountId': account.id,
+              'accountName': account.accountName,
+              'date': '2026-11-05',
+              'description': 'خرید دیروز',
+            }),
+            status: const Value('pending'),
+          ),
+        );
+    await db
+        .into(db.smsSuggestions)
+        .insert(
+          SmsSuggestionsCompanion.insert(
+            id: 'sms-today',
+            sender: '1001',
+            receivedAt: DateTime.utc(2026, 11, 6, 10),
+            template: 'برداشت: [n0] ریال',
+            payload: jsonEncode({
+              'type': 'expense',
+              'amountRial': 3000000,
+              'accountId': account.id,
+              'accountName': account.accountName,
+              'date': '2026-11-06',
+              'description': 'خرید امروز',
+            }),
+            status: const Value('pending'),
+          ),
+        );
+
+    final result = await executor.execute(
+      const ToolCall(
+        id: 'call-filter',
+        name: 'review_sms_suggestions',
+        arguments: {'date': '2026-11-05'},
+      ),
+      sessionId: 'session-1',
+      defaultCurrency: CurrencyUnit.toman,
+    );
+    expect(result.ok, isTrue);
+    expect(result.smsSuggestionIds, ['sms-yesterday']);
+    final decoded = jsonDecode(result.content) as Map<String, Object?>;
+    expect(decoded['count'], 1);
+    expect(decoded['total_open'], 2);
+  });
+
+  test('native loop streams thinking tokens separately from answer text', () async {
+    final provider = _ScriptedProvider([
+      [
+        const AIStreamThinking('ابتدا '),
+        const AIStreamThinking('محاسبه می‌کنم.'),
+        const AIStreamText('پاسخ نهایی '),
+        const AIStreamText('آماده است.'),
+        const AIStreamDone(finishReason: 'stop'),
+      ],
+    ]);
+    final service = AIChatService(
+      providers: _FakeRegistry(provider),
+      tools: tools,
+      executor: executor,
+    );
+
+    final events = await service
+        .run(
+          config: config(AIToolMode.native),
+          systemPrompt: 'system',
+          history: const [],
+          userMessage: 'سلام',
+          sessionId: 'session-1',
+          defaultCurrency: CurrencyUnit.toman,
+        )
+        .toList();
+
+    final thinking = events.whereType<ChatRunThinking>().map((e) => e.text).join();
+    final streamed = events.whereType<ChatRunText>().map((e) => e.text).join();
+    final completed = events.whereType<ChatRunCompleted>().single;
+    expect(thinking, 'ابتدا محاسبه می‌کنم.');
+    expect(streamed, 'پاسخ نهایی آماده است.');
+    expect(completed.thinking, 'ابتدا محاسبه می‌کنم.');
+    expect(completed.text, 'پاسخ نهایی آماده است.');
+  });
+
+  test('get_market_rates returns live prices and converts accurately', () async {
+    final fakeNow = DateTime.utc(2026, 12, 5, 12);
+    final marketExecutor = ToolExecutor(
+      registry: tools,
+      accounts: AccountRepository(db, OperationRepository(db)),
+      categories: CategoryRepository(db),
+      transactions: TransactionRepository(db, OperationRepository(db)),
+      loans: LoanRepository(db, OperationRepository(db)),
+      analytics: AnalyticsRepository(
+        db,
+        AccountRepository(db, OperationRepository(db)),
+        TransactionRepository(db, OperationRepository(db)),
+        LoanRepository(db, OperationRepository(db)),
+      ),
+      sms: SmsReviewRepository(
+        db,
+        TransactionRepository(db, OperationRepository(db)),
+      ),
+      chat: ChatRepository(db),
+      assets: AssetRepository(db),
+      obligations: ObligationRepository(db),
+      transfers: TransferRepository(db, OperationRepository(db)),
+      marketSnapshot: ({bool forceRefresh = false}) async => (
+        fetchedAt: fakeNow,
+        quotes: [
+          (
+            kind: 'fiat',
+            symbol: 'USD',
+            priceRial: Rial(800000),
+            buyRial: Rial(790000),
+            sellRial: Rial(800000),
+            updatedAt: fakeNow,
+            source: 'bonbast',
+          ),
+          (
+            kind: 'goldGram',
+            symbol: 'GOL18',
+            priceRial: Rial(50000000),
+            buyRial: null,
+            sellRial: Rial(50000000),
+            updatedAt: fakeNow,
+            source: 'bonbast',
+          ),
+          (
+            kind: 'crypto',
+            symbol: 'BTC',
+            priceRial: Rial(80000000000),
+            buyRial: null,
+            sellRial: null,
+            updatedAt: fakeNow,
+            source: 'tetherland',
+          ),
+        ],
+      ),
+    );
+
+    final quotesResult = await marketExecutor.execute(
+      const ToolCall(
+        id: 'rate-1',
+        name: 'get_market_rates',
+        arguments: {
+          'symbols': ['دلار', 'طلای ۱۸ عیار', 'بیت‌کوین'],
+        },
+      ),
+      sessionId: 'session-1',
+      defaultCurrency: CurrencyUnit.toman,
+    );
+    expect(quotesResult.ok, isTrue);
+    final quotesJson = jsonDecode(quotesResult.content) as Map<String, Object?>;
+    final quotes = quotesJson['quotes'] as List<Object?>;
+    expect(quotes, hasLength(3));
+    expect((quotes.first as Map)['price_display'], '۸۰,۰۰۰ تومان');
+
+    final convResult = await marketExecutor.execute(
+      const ToolCall(
+        id: 'rate-2',
+        name: 'get_market_rates',
+        arguments: {
+          'convert': {'amount': 0.05, 'from': 'BTC', 'to': 'USD'},
+        },
+      ),
+      sessionId: 'session-1',
+      defaultCurrency: CurrencyUnit.toman,
+    );
+    expect(convResult.ok, isTrue);
+    final convJson = jsonDecode(convResult.content) as Map<String, Object?>;
+    final conversion = convJson['conversion'] as Map<String, Object?>;
+    expect(conversion['converted_amount'], 5000);
+    expect(conversion['value_display'], '۴۰۰,۰۰۰,۰۰۰ تومان');
+
+    final tomanToGold = await marketExecutor.execute(
+      const ToolCall(
+        id: 'rate-3',
+        name: 'get_market_rates',
+        arguments: {
+          'convert': {'amount': 10000000, 'from': 'تومان', 'to': 'طلا'},
+        },
+      ),
+      sessionId: 'session-1',
+      defaultCurrency: CurrencyUnit.toman,
+    );
+    expect(tomanToGold.ok, isTrue);
+    final goldConv =
+        (jsonDecode(tomanToGold.content) as Map)['conversion'] as Map;
+    expect(goldConv['converted_amount'], 2);
   });
 }

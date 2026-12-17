@@ -124,4 +124,23 @@ void main() {
       expect(prompt, isNot(contains('{{')));
     },
   );
+
+  test('prompt renders structured reply context when supplied', () async {
+    final builder = await PromptBuilder.load(rootBundle);
+    final prompt = builder.build(
+      PromptContext(
+        now: DateTime(2026, 11, 8, 10, 30),
+        currency: CurrencyUnit.toman,
+        accounts: const [],
+        categories: const [],
+        loans: const [],
+        replyContext: '[کانتکست پیام مرجع]\nنقش فرستنده: دستیار\nمتن پیام:\n«این پیشنهادها را ببین.»',
+      ),
+    );
+
+    expect(prompt, contains('کانتکست پیام مرجع'));
+    expect(prompt, contains('این پیشنهادها را ببین.'));
+    expect(prompt, isNot(contains('کاربر به پیام مشخصی پاسخ نداده است')));
+    expect(prompt, isNot(contains('{{')));
+  });
 }

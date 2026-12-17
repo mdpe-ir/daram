@@ -45,6 +45,7 @@ class ToolRegistry {
     'assets/ai/tools/manage_loan.json',
     'assets/ai/tools/manage_asset.json',
     'assets/ai/tools/manage_obligation.json',
+    'assets/ai/tools/get_market_rates.json',
     'assets/ai/tools/update_settings.json',
   ];
 

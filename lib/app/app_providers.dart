@@ -225,6 +225,24 @@ final toolExecutorProvider = FutureProvider<ToolExecutor>((ref) async {
     obligations: ref.watch(obligationRepositoryProvider),
     transfers: ref.watch(transferRepositoryProvider),
     marketRates: (kind, code) => marketRates.quoteForAsset(kind, code: code),
+    marketSnapshot: ({bool forceRefresh = false}) async {
+      final snapshot = await marketRates.snapshot(forceRefresh: forceRefresh);
+      return (
+        fetchedAt: snapshot.fetchedAt,
+        quotes: [
+          for (final q in snapshot.quotes)
+            (
+              kind: q.kind.name,
+              symbol: q.symbol,
+              priceRial: q.priceRial,
+              buyRial: q.buyRial,
+              sellRial: q.sellRial,
+              updatedAt: q.updatedAt,
+              source: q.source,
+            ),
+        ],
+      );
+    },
   );
 });
 
@@ -271,6 +289,11 @@ class SettingsController extends AsyncNotifier<AppSettings> {
   Future<void> setPersianDigits(bool enabled) async {
     state = AsyncData(_current.copyWith(persianDigits: enabled));
     await _repository.savePersianDigits(enabled);
+  }
+
+  Future<void> setMarketRefreshMinutes(int minutes) async {
+    state = AsyncData(_current.copyWith(marketRefreshMinutes: minutes));
+    await _repository.saveMarketRefreshMinutes(minutes);
   }
 
   Future<void> completeOnboarding() async {

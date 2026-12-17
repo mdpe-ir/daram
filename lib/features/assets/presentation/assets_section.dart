@@ -17,7 +17,9 @@ import '../../../core/formatting/persian_formatting.dart';
 import '../../../core/money/rial.dart';
 import '../../../core/time/calendar_date.dart';
 import '../../../data/database/app_database.dart';
+import '../../market/data/asset_rate_refresh_controller.dart';
 import '../../records/presentation/record_editor.dart';
+import '../../settings/domain/app_settings.dart';
 import '../domain/asset_quantity.dart';
 
 final _assetsProvider = StreamProvider.autoDispose(
@@ -27,9 +29,99 @@ final _assetsProvider = StreamProvider.autoDispose(
 class AssetsSection extends ConsumerWidget {
   const AssetsSection({super.key});
 
+  Future<void> _refreshAll(BuildContext context, WidgetRef ref) async {
+    try {
+      final count = await ref
+          .read(assetRateRefreshProvider.notifier)
+          .refreshNow(forceRefresh: true, includeUnrated: true);
+      if (!context.mounted) return;
+      final format = DaramFormat.of(context);
+      final msg = count > 0
+          ? 'نرخ ${_digits(format, '$count')} مورد از بازار به‌روزرسانی شد.'
+          : 'دارایی با نرخ بازار برای به‌روزرسانی پیدا نشد.';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(msg)));
+    } on AppException catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
+  Future<void> _pickInterval(
+    BuildContext context,
+    WidgetRef ref,
+    int currentMinutes,
+  ) async {
+    const options = <(int, String)>[
+      (5, 'هر ۵ دقیقه'),
+      (15, 'هر ۱۵ دقیقه'),
+      (30, 'هر ۳۰ دقیقه'),
+      (60, 'هر ۱ ساعت'),
+      (0, 'غیرفعال (فقط دستی)'),
+    ];
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      backgroundColor: context.daram.surface,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'بازهٔ به‌روزرسانی خودکار نرخ‌ها',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              for (final (minutes, label) in options)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    minutes == currentMinutes
+                        ? LucideIcons.circleCheck
+                        : LucideIcons.clock,
+                    size: 18,
+                    color: minutes == currentMinutes
+                        ? context.daram.accent
+                        : context.daram.textMuted,
+                  ),
+                  title: Text(label),
+                  onTap: () => Navigator.of(context).pop(minutes),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .setMarketRefreshMinutes(chosen);
+  }
+
+  String _intervalLabel(DaramFormat format, int minutes) => switch (minutes) {
+    <= 0 => 'فقط دستی',
+    5 => 'خودکار: هر ${_digits(format, '5')} دقیقه',
+    15 => 'خودکار: هر ${_digits(format, '15')} دقیقه',
+    30 => 'خودکار: هر ${_digits(format, '30')} دقیقه',
+    60 => 'خودکار: هر ${_digits(format, '1')} ساعت',
+    _ => 'خودکار: هر ${_digits(format, '$minutes')} دقیقه',
+  };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final format = DaramFormat.of(context);
+    final colors = context.daram;
+    final refreshState = ref.watch(assetRateRefreshProvider);
+    final intervalMinutes =
+        ref.watch(settingsControllerProvider).value?.marketRefreshMinutes ??
+        AppSettings.defaultMarketRefreshMinutes;
     return ref
         .watch(_assetsProvider)
         .when(
@@ -60,6 +152,15 @@ class AssetsSection extends ConsumerWidget {
               format,
               rows.map(_value).whereType<Rial>(),
             );
+            DateTime? latestMarketAt = refreshState.lastUpdatedAt;
+            for (final row in rows) {
+              if (row.isMarketRate && row.rateDate != null) {
+                if (latestMarketAt == null ||
+                    row.rateDate!.isAfter(latestMarketAt)) {
+                  latestMarketAt = row.rateDate;
+                }
+              }
+            }
             return ListView.builder(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
               itemCount: rows.length + 1,
@@ -76,11 +177,80 @@ class AssetsSection extends ConsumerWidget {
                               valued == 0 ? 'هنوز نرخی ثبت نشده است' : total,
                               style: Theme.of(context).textTheme.titleLarge,
                             ),
-                            if (valued > 0 && valued < rows.length)
+                            if (valued > 0 && valued < rows.length) ...[
+                              const SizedBox(height: 4),
                               Text(
                                 '${_digits(format, '${rows.length - valued}')} دارایی بدون نرخ',
                                 style: Theme.of(context).textTheme.bodySmall,
                               ),
+                            ],
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: refreshState.refreshing
+                                      ? null
+                                      : () => _refreshAll(context, ref),
+                                  style: OutlinedButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    minimumSize: const Size(0, 34),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                  ),
+                                  icon: refreshState.refreshing
+                                      ? const SizedBox(
+                                          width: 13,
+                                          height: 13,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          LucideIcons.refreshCw,
+                                          size: 13,
+                                        ),
+                                  label: Text(
+                                    refreshState.refreshing
+                                        ? 'در حال دریافت…'
+                                        : 'به‌روزرسانی نرخ',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelSmall,
+                                  ),
+                                ),
+                                ActionChip(
+                                  avatar: Icon(
+                                    LucideIcons.clock,
+                                    size: 13,
+                                    color: colors.accent,
+                                  ),
+                                  label: Text(
+                                    _intervalLabel(format, intervalMinutes),
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.labelSmall,
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _pickInterval(
+                                    context,
+                                    ref,
+                                    intervalMinutes,
+                                  ),
+                                ),
+                                if (latestMarketAt != null)
+                                  Text(
+                                    'آخرین نرخ: ${_quoteTime(format, latestMarketAt)}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(color: colors.textMuted),
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                       )

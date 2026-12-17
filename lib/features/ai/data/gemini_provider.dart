@@ -60,6 +60,9 @@ class GeminiProvider implements AIProvider {
           'generationConfig': {
             'temperature': config.temperature,
             'maxOutputTokens': config.maxTokens,
+            if (config.normalizedReasoningEffort != null &&
+                config.normalizedReasoningEffort != 'none')
+              'thinkingConfig': {'includeThoughts': true},
           },
           if (tools.isNotEmpty)
             'tools': [
@@ -162,7 +165,11 @@ class GeminiProvider implements AIProvider {
                 if (part is! Map) continue;
                 final text = part['text'];
                 if (text is String && text.isNotEmpty) {
-                  controller.add(AIStreamText(text));
+                  if (part['thought'] == true) {
+                    controller.add(AIStreamThinking(text));
+                  } else {
+                    controller.add(AIStreamText(text));
+                  }
                 }
                 final functionCall = part['functionCall'];
                 if (functionCall is Map) {

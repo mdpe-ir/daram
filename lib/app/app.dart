@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/localization/fa_strings.dart';
+import '../features/market/data/asset_rate_refresh_controller.dart';
 import '../features/settings/domain/app_settings.dart';
 import '../features/sms/data/sms_inbox.dart';
 import '../features/sms/presentation/sms_controller.dart';
@@ -20,23 +23,54 @@ class DaramApp extends ConsumerStatefulWidget {
 }
 
 class _DaramAppState extends ConsumerState<DaramApp> {
-  AppLifecycleListener? _smsLifecycle;
+  AppLifecycleListener? _lifecycle;
+  Timer? _marketTimer;
+  int? _scheduledMinutes;
 
   @override
   void initState() {
     super.initState();
-    if (!SmsInbox.supported) return;
-    _smsLifecycle = AppLifecycleListener(onResume: _refreshSms);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refreshSms());
+    _lifecycle = AppLifecycleListener(onResume: _onResume);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshSms();
+      _refreshMarketRates();
+    });
+  }
+
+  void _onResume() {
+    _refreshSms();
+    _refreshMarketRates();
   }
 
   void _refreshSms() {
-    if (mounted) ref.read(smsControllerProvider.notifier).refresh();
+    if (SmsInbox.supported && mounted) {
+      ref.read(smsControllerProvider.notifier).refresh();
+    }
+  }
+
+  void _refreshMarketRates() {
+    if (mounted) {
+      ref.read(assetRateRefreshProvider.notifier).refreshIfStale();
+    }
+  }
+
+  void _syncMarketTimer(int minutes) {
+    if (_scheduledMinutes == minutes) return;
+    _scheduledMinutes = minutes;
+    _marketTimer?.cancel();
+    _marketTimer = null;
+    if (minutes <= 0) return;
+    _marketTimer = Timer.periodic(
+      Duration(minutes: minutes),
+      (_) => _refreshMarketRates(),
+    );
   }
 
   @override
   void dispose() {
-    _smsLifecycle?.dispose();
+    _marketTimer?.cancel();
+    _marketTimer = null;
+    _lifecycle?.dispose();
     super.dispose();
   }
 
@@ -49,6 +83,7 @@ class _DaramAppState extends ConsumerState<DaramApp> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsControllerProvider);
+    ref.watch(assetRateRefreshProvider);
     if (SmsInbox.supported) {
       ref.listen(settingsControllerProvider, (previous, next) {
         final before = previous?.value?.aiConfig;
@@ -63,6 +98,7 @@ class _DaramAppState extends ConsumerState<DaramApp> {
       });
     }
     final value = settings.value ?? const AppSettings.defaults();
+    _syncMarketTimer(value.marketRefreshMinutes);
     final format = DaramFormat(
       unit: value.currencyUnit,
       persianDigits: value.persianDigits,

@@ -155,7 +155,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ثبت دریافت'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('واردکردن کل مانده'));
+    await tester.tap(find.text('حداکثر مبلغ'));
     await tester.tap(find.widgetWithText(TextButton, 'ثبت دریافت').last);
     await tester.pumpAndSettle();
     expect(find.text('تسویه شده'), findsOneWidget);
@@ -196,9 +196,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('دلار آمریکا'), findsOneWidget);
 
+    Future<void> openAssetMenu(String name) async {
+      final menu = find.byTooltip('گزینه‌های $name');
+      await tester.scrollUntilVisible(
+        menu,
+        140,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 10,
+      );
+      await tester.pumpAndSettle();
+      if (tester.getCenter(menu).dy > 620) {
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -160));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+    }
+
     // Editing a row keeps the generated name in sync with the new currency.
-    await tester.tap(find.byTooltip('گزینه‌های دلار آمریکا'));
-    await tester.pumpAndSettle();
+    await openAssetMenu('دلار آمریکا');
     await tester.tap(find.text('ویرایش و نرخ'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(CurrencyPickerField));
@@ -224,11 +240,10 @@ void main() {
     await enter('مقدار رمزارز', '0.5');
     await tester.tap(find.text('ذخیره'));
     await tester.pumpAndSettle();
-    expect(find.text('بیت‌کوین'), findsOneWidget);
 
     // Editing a crypto row swaps the suggested name with the new coin.
-    await tester.tap(find.byTooltip('گزینه‌های بیت‌کوین'));
-    await tester.pumpAndSettle();
+    await openAssetMenu('بیت‌کوین');
+    expect(find.text('بیت‌کوین'), findsOneWidget);
     await tester.tap(find.text('ویرایش و نرخ'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(CryptoPickerField));

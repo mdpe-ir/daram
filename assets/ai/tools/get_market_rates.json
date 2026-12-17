@@ -1,0 +1,45 @@
+{
+  "name": "get_market_rates",
+  "description": "دریافت نرخ زندهٔ بازار برای ارزها (دلار، یورو، درهم، لیر، …)، رمزارزها (بیت‌کوین، اتریوم، تتر، …)، طلا (گرم ۱۸ عیار، مثقال، سکه امامی/بهارآزادی/نیم/ربع/گرمی) و نقره، و همچنین تبدیل دقیق نرخ و مبلغ بین آن‌ها و تومان/ریال. هرگاه کاربر قیمت روز خواست یا خواست مبلغی را تبدیل کند (مثلاً ۱۰۰ دلار چند تومان می‌شود یا ۵۰ میلیون تومان چند گرم طلا یا چند تتر است)، این ابزار را صدا بزن.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "symbols": {
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "فهرست نمادها یا نام‌های موردنظر برای استعلام نرخ (مثل [\"USD\", \"EUR\", \"GOL18\", \"BTC\", \"XAG\"]). اگر خالی بماند، نرخ‌های پرکاربرد برگردانده می‌شوند."
+      },
+      "category": {
+        "type": "string",
+        "enum": ["all", "fiat", "crypto", "gold", "silver"],
+        "description": "محدود کردن نرخ‌های برگشتی به یک دسته در صورت نبودن symbols."
+      },
+      "convert": {
+        "type": "object",
+        "description": "تبدیل دقیق یک مقدار از یک واحد/دارایی به واحد/دارایی دیگر.",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "مقدار مبدأ برای تبدیل."
+          },
+          "from": {
+            "type": "string",
+            "description": "واحد یا نماد مبدأ (مثل USD، BTC، GOL18، XAG، تومان، ریال)."
+          },
+          "to": {
+            "type": "string",
+            "description": "واحد یا نماد مقصد (مثل تومان، ریال، USD، EUR، GOL18، USDT). پیش‌فرض واحد نمایشی کاربر است."
+          }
+        },
+        "required": ["amount", "from"],
+        "additionalProperties": false
+      },
+      "force_refresh": {
+        "type": "boolean",
+        "description": "دریافت نرخ تازه بدون استفاده از کش کوتاه‌مدت."
+      }
+    },
+    "additionalProperties": false
+  }
+}

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../core/domain/enums.dart';
 import '../../../core/money/currency.dart';
+import '../../chat/data/chat_context_prompt.dart';
 import '../../chat/domain/chat_models.dart';
 import '../domain/ai_log.dart';
 import '../domain/ai_models.dart';
@@ -22,16 +23,28 @@ class ChatRunText extends ChatRunEvent {
   final String text;
 }
 
+class ChatRunThinking extends ChatRunEvent {
+  const ChatRunThinking(this.text);
+  final String text;
+}
+
+class ChatRunStatus extends ChatRunEvent {
+  const ChatRunStatus(this.label);
+  final String label;
+}
+
 class ChatRunCompleted extends ChatRunEvent {
   const ChatRunCompleted({
     required this.text,
     required this.actions,
     required this.reports,
+    this.thinking = '',
     this.smsSuggestionIds = const <String>[],
     this.settingsChanges = const <SettingsChange>[],
   });
 
   final String text;
+  final String thinking;
   final List<PendingAction> actions;
   final List<Map<String, Object?>> reports;
 
@@ -104,11 +117,11 @@ class AIChatService {
       return;
     }
 
-    final messages = <AIMessage>[
+    final messages = _mergeConsecutiveRoles([
       AIMessage.system(systemPrompt),
       ..._historyMessages(history),
       AIMessage.user(userMessage),
-    ];
+    ]);
 
     if (config.toolMode == AIToolMode.json) {
       yield* _runJsonMode(
@@ -136,6 +149,7 @@ class AIChatService {
   }) async* {
     final provider = _providers.forKind(config.provider);
     final allText = StringBuffer();
+    final allThinking = StringBuffer();
     final actions = <PendingAction>[];
     final reports = <Map<String, Object?>>[];
     final smsIds = <String>{};
@@ -146,6 +160,7 @@ class AIChatService {
     for (var round = 0; round < _maxToolRounds; round++) {
       final roundWatch = Stopwatch()..start();
       final roundText = StringBuffer();
+      final roundThinking = StringBuffer();
       final toolCalls = <ToolCall>[];
       String? failure;
       String? roundFinishReason;
@@ -158,8 +173,19 @@ class AIChatService {
       )) {
         switch (event) {
           case AIStreamText(:final text):
+            if (roundText.isEmpty && allText.isNotEmpty) {
+              yield const ChatRunText('\n\n');
+            }
             roundText.write(text);
             yield ChatRunText(text);
+          case AIStreamThinking(:final text):
+            if (roundThinking.isEmpty && allThinking.isNotEmpty) {
+              allThinking.write('\n\n');
+              yield const ChatRunThinking('\n\n');
+            }
+            roundThinking.write(text);
+            allThinking.write(text);
+            yield ChatRunThinking(text);
           case AIStreamToolCalls(:final calls):
             for (final call in calls) {
               if (!toolCalls.any((seen) => seen.id == call.id)) {
@@ -189,6 +215,7 @@ class AIChatService {
         } else {
           yield ChatRunCompleted(
             text: 'موارد آماده را بررسی کن. تکمیل پاسخ به مشکل خورد. $failure',
+            thinking: allThinking.toString().trim(),
             actions: actions,
             reports: reports,
             smsSuggestionIds: smsIds.toList(),
@@ -225,6 +252,7 @@ class AIChatService {
         );
         yield ChatRunCompleted(
           text: allText.toString().trim(),
+          thinking: allThinking.toString().trim(),
           actions: actions,
           reports: reports,
           smsSuggestionIds: smsIds.toList(),
@@ -233,6 +261,7 @@ class AIChatService {
         return;
       }
 
+      yield const ChatRunStatus('در حال بررسی و اجرای ابزار…');
       final resultMessages = <AIMessage>[];
       final roundCounts = <String, int>{};
       for (final call in toolCalls) {
@@ -284,6 +313,7 @@ class AIChatService {
       messages
         ..add(AIMessage.assistant(roundContent, toolCalls: toolCalls))
         ..addAll(resultMessages);
+      yield const ChatRunStatus('در حال دریافت ادامه پاسخ…');
     }
 
     _logs.warning(
@@ -304,6 +334,7 @@ class AIChatService {
     );
     yield ChatRunCompleted(
       text: allText.toString().trim(),
+      thinking: allThinking.toString().trim(),
       actions: actions,
       reports: reports,
       smsSuggestionIds: smsIds.toList(),
@@ -322,8 +353,10 @@ class AIChatService {
     var envelope = <String, Object?>{};
     final runWatch = Stopwatch()..start();
 
+    final allThinking = StringBuffer();
     while (attempt < 2) {
       final buffer = StringBuffer();
+      var emittedMessageLen = 0;
       var failed = false;
       await for (final event in provider.streamChat(
         config: config,
@@ -332,8 +365,16 @@ class AIChatService {
         sessionId: sessionId,
       )) {
         switch (event) {
+          case AIStreamThinking(:final text):
+            allThinking.write(text);
+            yield ChatRunThinking(text);
           case AIStreamText(:final text):
             buffer.write(text);
+            final partial = _extractPartialJsonMessage(buffer.toString());
+            if (partial != null && partial.length > emittedMessageLen) {
+              yield ChatRunText(partial.substring(emittedMessageLen));
+              emittedMessageLen = partial.length;
+            }
           case AIStreamToolCalls():
             break;
           case AIStreamError(:final message):
@@ -446,11 +487,56 @@ class AIChatService {
     );
     yield ChatRunCompleted(
       text: text.isEmpty ? 'پیش‌نویس آماده شد؛ لطفاً بررسی و تأیید کن.' : text,
+      thinking: allThinking.toString().trim(),
       actions: actions,
       reports: reports,
       smsSuggestionIds: smsIds.toList(),
       settingsChanges: settingsChanges,
     );
+  }
+
+  /// Extracts the partial `"message"` string while a JSON envelope is still
+  /// streaming, so JSON-mode providers stream answer tokens live as well.
+  String? _extractPartialJsonMessage(String raw) {
+    final keyMatch = RegExp(r'"message"\s*:\s*"').firstMatch(raw);
+    if (keyMatch == null) return null;
+    final out = StringBuffer();
+    var i = keyMatch.end;
+    while (i < raw.length) {
+      final ch = raw[i];
+      if (ch == '"') break;
+      if (ch == r'\') {
+        if (i + 1 >= raw.length) break;
+        final next = raw[i + 1];
+        switch (next) {
+          case 'n':
+            out.write('\n');
+            i += 2;
+          case 't':
+            out.write('\t');
+            i += 2;
+          case 'r':
+            i += 2;
+          case '"':
+          case r'\':
+          case '/':
+            out.write(next);
+            i += 2;
+          case 'u':
+            if (i + 5 >= raw.length) return out.toString();
+            final code = int.tryParse(raw.substring(i + 2, i + 6), radix: 16);
+            if (code != null) out.writeCharCode(code);
+            i += 6;
+          default:
+            out.write(next);
+            i += 2;
+        }
+      } else {
+        out.write(ch);
+        i++;
+      }
+    }
+    return out.toString();
   }
 
   void _logTurnResult({
@@ -495,37 +581,44 @@ class AIChatService {
       for (final message in recent)
         if (message.content.trim().isNotEmpty)
           if (message.role == ChatRole.user)
-            AIMessage.user(_withQuote(message))
+            AIMessage.user(renderChatHistoryMessage(message))
           else if (message.role == ChatRole.assistant &&
               message.type != ChatMessageType.error)
-            AIMessage.assistant(message.content),
+            AIMessage.assistant(renderChatHistoryMessage(message)),
     ];
   }
 
-  /// Keeps the quoted message (or SMS card the user replied to) visible to the
-  /// model in later turns, so follow-ups do not lose the reference.
-  String _withQuote(ChatMessage message) {
-    final parts = <String>[];
-    final replyPreview = message.metadata['replyToPreview'];
-    if (replyPreview is String && replyPreview.trim().isNotEmpty) {
-      parts.add('«پاسخ به پیام: ${replyPreview.trim()}»');
-    }
-    final smsLabel = message.metadata['smsFocusLabel'];
-    final smsReply = message.metadata['smsReplyTo'];
-    if (smsLabel is String && smsLabel.trim().isNotEmpty) {
-      parts.add(
-        '«${smsReply != null ? 'پاسخ به کارت پیامکی' : 'دستور برای پیشنهادهای پیامکی'}: '
-        '${smsLabel.trim()}»',
-      );
-    } else {
-      final selection = message.metadata['smsSelection'];
-      if (selection is List && selection.isNotEmpty) {
-        parts.add('«دستور برای ${selection.length} پیشنهاد پیامکی انتخاب‌شده»');
+  /// Merges consecutive user/assistant messages (including the current user
+  /// message) so every provider, notably Anthropic, receives alternating
+  /// turns. System messages and tool-call/tool-result messages stay untouched.
+  List<AIMessage> _mergeConsecutiveRoles(List<AIMessage> messages) {
+    final merged = <AIMessage>[];
+    for (final message in messages) {
+      if (merged.isNotEmpty &&
+          _canMergeRole(message) &&
+          _canMergeRole(merged.last) &&
+          merged.last.role == message.role) {
+        final previous = merged.removeLast();
+        merged.add(
+          AIMessage(
+            role: previous.role,
+            content: '${previous.content}\n\n${message.content}',
+            toolCalls: previous.toolCalls,
+            toolCallId: previous.toolCallId,
+            name: previous.name,
+          ),
+        );
+      } else {
+        merged.add(message);
       }
     }
-    if (parts.isEmpty) return message.content;
-    return '${parts.join(' ')}\n${message.content}';
+    return merged;
   }
+
+  bool _canMergeRole(AIMessage message) =>
+      (message.role == AIRole.user || message.role == AIRole.assistant) &&
+      message.toolCalls.isEmpty &&
+      message.toolCallId == null;
 
   Map<String, Object?>? _parseEnvelope(String raw) {
     var text = raw.trim();

@@ -12,8 +12,10 @@ import '../../../core/formatting/persian_formatting.dart';
 import '../../../data/database/app_database.dart';
 import '../../settings/domain/app_settings.dart';
 import '../../sms/data/sms_review_repository.dart';
+import '../../sms/presentation/sms_auto_suggest_action.dart';
 import '../../sms/presentation/sms_controller.dart';
 import '../domain/drafts.dart';
+import 'chat_controller.dart';
 import 'draft_editor.dart';
 import 'sms_chat_focus_controller.dart';
 
@@ -60,8 +62,14 @@ class SmsSuggestionCards extends ConsumerWidget {
             selecting: selecting,
             canSelect: openIds.isNotEmpty,
             canSelectAll: openIds.length > 1,
-            onSelect: controller.beginSelection,
-            onSelectAll: () => controller.selectAll(openIds),
+            onSelect: () {
+              ref.read(chatControllerProvider.notifier).clearReplyTo();
+              controller.beginSelection();
+            },
+            onSelectAll: () {
+              ref.read(chatControllerProvider.notifier).clearReplyTo();
+              controller.selectAll(openIds);
+            },
             onCancel: controller.cancelSelection,
           ),
           Divider(height: 1, color: colors.divider),
@@ -77,8 +85,14 @@ class SmsSuggestionCards extends ConsumerWidget {
               row: rows[i],
               selecting: selecting && openIds.contains(rows[i].id),
               selected: focus.selectedIds.contains(rows[i].id),
-              onToggle: () => controller.toggle(rows[i].id),
-              onReply: () => controller.setReply(rows[i].id),
+              onToggle: () {
+                ref.read(chatControllerProvider.notifier).clearReplyTo();
+                controller.toggle(rows[i].id);
+              },
+              onReply: () {
+                ref.read(chatControllerProvider.notifier).clearReplyTo();
+                controller.setReply(rows[i].id);
+              },
               onDetails: () => _showDetails(context, rows[i]),
             ),
           ],
@@ -176,7 +190,7 @@ class _HeaderAction extends StatelessWidget {
   }
 }
 
-class _SuggestionRow extends StatelessWidget {
+class _SuggestionRow extends ConsumerStatefulWidget {
   const _SuggestionRow({
     required this.row,
     required this.selecting,
@@ -194,7 +208,26 @@ class _SuggestionRow extends StatelessWidget {
   final VoidCallback onDetails;
 
   @override
+  ConsumerState<_SuggestionRow> createState() => _SuggestionRowState();
+}
+
+class _SuggestionRowState extends ConsumerState<_SuggestionRow> {
+  bool _suggesting = false;
+
+  Future<void> _autoSuggest() async {
+    if (_suggesting) return;
+    setState(() => _suggesting = true);
+    try {
+      await runSmsAutoSuggestion(context, ref, widget.row);
+    } finally {
+      if (mounted) setState(() => _suggesting = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final row = widget.row;
+    final selecting = widget.selecting;
     final colors = context.daram;
     final text = Theme.of(context).textTheme;
     final format = DaramFormat.of(context);
@@ -212,14 +245,14 @@ class _SuggestionRow extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
-        onTap: selecting ? onToggle : onDetails,
-        onLongPress: isOpen && !selecting ? onToggle : null,
+        onTap: selecting ? widget.onToggle : widget.onDetails,
+        onLongPress: isOpen && !selecting ? widget.onToggle : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 7, 6, 7),
           child: Row(
             children: [
               if (selecting)
-                _SelectionMark(selected: selected, accent: colors.accent)
+                _SelectionMark(selected: widget.selected, accent: colors.accent)
               else
                 _TypeMark(isIncome: isIncome, accent: accent),
               const SizedBox(width: 9),
@@ -320,11 +353,37 @@ class _SuggestionRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (!selecting)
+              if (!selecting) ...[
+                Tooltip(
+                  message: 'پیشنهاد خودکار',
+                  child: IconButton(
+                    onPressed: isOpen && !_suggesting ? _autoSuggest : null,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 34,
+                    ),
+                    icon: _suggesting
+                        ? SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: isOpen ? colors.accent : colors.textMuted,
+                            ),
+                          )
+                        : Icon(
+                            LucideIcons.sparkles,
+                            size: 16,
+                            color: isOpen ? colors.accent : colors.textMuted,
+                          ),
+                  ),
+                ),
                 Tooltip(
                   message: 'پاسخ در چت',
                   child: TextButton.icon(
-                    onPressed: isOpen ? onReply : null,
+                    onPressed: isOpen ? widget.onReply : null,
                     style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                       minimumSize: const Size(0, 34),
@@ -343,8 +402,8 @@ class _SuggestionRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                )
-              else
+                ),
+              ] else
                 const SizedBox(width: 4),
             ],
           ),
@@ -451,6 +510,7 @@ class SmsSuggestionDetailsSheet extends ConsumerStatefulWidget {
 class _SmsSuggestionDetailsSheetState
     extends ConsumerState<SmsSuggestionDetailsSheet> {
   bool _busy = false;
+  bool _suggesting = false;
 
   SmsReviewRepository get _repository => ref.read(smsReviewRepositoryProvider);
 
@@ -558,17 +618,53 @@ class _SmsSuggestionDetailsSheetState
             ),
           const SizedBox(height: 16),
           if (isOpen) ...[
-            FilledButton.icon(
-              onPressed: _busy ? null : () => _reply(row),
-              icon: const Icon(LucideIcons.reply, size: 17),
-              label: const Text('پاسخ در چت'),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: _busy || _suggesting ? null : () => _reply(row),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: const Icon(LucideIcons.reply, size: 17),
+                    label: const Text('پاسخ در چت'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _busy || _suggesting
+                        ? null
+                        : () => _autoSuggest(row),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    icon: _suggesting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(LucideIcons.sparkles, size: 17),
+                    label: Text(
+                      _suggesting ? 'در حال پیشنهاد…' : 'پیشنهاد خودکار',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: ready && !_busy ? () => _confirm(row) : null,
+                    onPressed: ready && !_busy && !_suggesting
+                        ? () => _confirm(row)
+                        : null,
                     icon: const Icon(LucideIcons.check, size: 17),
                     label: const Text('تأیید'),
                   ),
@@ -576,7 +672,7 @@ class _SmsSuggestionDetailsSheetState
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _edit(row),
+                    onPressed: _busy || _suggesting ? null : () => _edit(row),
                     icon: const Icon(LucideIcons.pencil, size: 16),
                     label: const Text('ویرایش دستی'),
                   ),
@@ -584,7 +680,7 @@ class _SmsSuggestionDetailsSheetState
               ],
             ),
             TextButton.icon(
-              onPressed: _busy ? null : () => _dismiss(row),
+              onPressed: _busy || _suggesting ? null : () => _dismiss(row),
               icon: const Icon(LucideIcons.x, size: 16),
               label: const Text('رد کردن'),
             ),
@@ -604,8 +700,19 @@ class _SmsSuggestionDetailsSheetState
   }
 
   void _reply(SmsSuggestionRow row) {
+    ref.read(chatControllerProvider.notifier).clearReplyTo();
     ref.read(smsChatFocusProvider.notifier).setReply(row.id);
     Navigator.of(context).pop();
+  }
+
+  Future<void> _autoSuggest(SmsSuggestionRow row) async {
+    if (_suggesting) return;
+    setState(() => _suggesting = true);
+    try {
+      await runSmsAutoSuggestion(context, ref, row);
+    } finally {
+      if (mounted) setState(() => _suggesting = false);
+    }
   }
 
   Future<void> _confirm(SmsSuggestionRow row) async {

@@ -41,4 +41,73 @@ void main() {
     expect(OpenCodeModels.parseModels(null), isEmpty);
     expect(OpenCodeModels.parseModels({'data': 'nope'}), isEmpty);
   });
+
+  test('parses reasoning efforts, compatibility field, and token costs', () {
+    final models = OpenCodeModels.parseModels({
+      'data': [
+        {
+          'id': 'deepseek-v4.1-flash',
+          'name': 'DeepSeek V4.1 Flash',
+          'type': 'chat',
+          'capabilities': {
+            'tools': {'supported': true},
+            'reasoning': {
+              'supported': true,
+              'toggle': true,
+              'effort': ['low', 'high', 'max'],
+              'default': {'type': 'effort', 'value': 'high'},
+            },
+          },
+          'cost': {
+            'text': {
+              'input': {
+                'price': 0.15,
+                'cache': {'read': 0.003},
+              },
+              'output': {'price': 0.6},
+            },
+          },
+          'api': {
+            'chat-completions': {
+              'compatibility': {'reasoning_field': 'reasoning_content'},
+            },
+          },
+        },
+        {
+          'id': 'big-pickle',
+          'name': 'Big Pickle',
+          'type': 'chat',
+          'cost': {
+            'text': {
+              'input': {'price': 0},
+              'output': {'price': 0},
+            },
+          },
+        },
+        {
+          'id': 'text-embedding-3-small',
+          'name': 'Embedding',
+          'type': 'embedding',
+        },
+      ],
+    });
+
+    expect(models, hasLength(2));
+    final pickle = models.first;
+    expect(pickle.id, 'big-pickle');
+    expect(pickle.isFree, isTrue);
+    expect(pickle.formatCostFa(), 'رایگان');
+
+    final deepseek = models.last;
+    expect(deepseek.supportsReasoning, isTrue);
+    expect(deepseek.supportsReasoningToggle, isTrue);
+    expect(deepseek.reasoningEfforts, ['low', 'high', 'max']);
+    expect(deepseek.defaultReasoningEffort, 'high');
+    expect(deepseek.reasoningField, 'reasoning_content');
+    expect(deepseek.inputCostPerMillion, 0.15);
+    expect(deepseek.outputCostPerMillion, 0.6);
+    expect(deepseek.cacheReadCostPerMillion, 0.003);
+    expect(deepseek.isFree, isFalse);
+    expect(deepseek.formatCostFa(compact: true), r'$0.15 / $0.6 (1M)');
+  });
 }

@@ -316,6 +316,87 @@ void main() {
     },
   );
 
+  test(
+    'confirming a manage_obligation payment with forgiveness settles the debt',
+    () async {
+      final obligationRepository = ObligationRepository(db);
+      await obligationRepository.save(
+        counterparty: 'رضا',
+        isReceivable: false,
+        amount: Rial.fromToman(75000000),
+      );
+      final obligation = (await obligationRepository.list()).single;
+      final actionId = await proposeTool('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_amount': 70000000,
+        'amount_unit': 'toman',
+        'forgiveness_amount': 5000000,
+      });
+      await confirmations.confirm(actionId);
+
+      final updated = await obligationRepository.findById(obligation.id);
+      expect(updated!.paid, Rial.fromToman(70000000));
+      expect(updated.forgiven, Rial.fromToman(5000000));
+      expect(updated.remaining, Rial.zero);
+
+      final history = await obligationRepository
+          .watchPayments(obligation.id)
+          .first;
+      expect(history, hasLength(2));
+      expect(history.map((row) => row.kind).toSet(), {
+        'payment',
+        'forgiveness',
+      });
+      final paymentRow = history.singleWhere((row) => row.kind == 'payment');
+      final forgivenessRow = history.singleWhere(
+        (row) => row.kind == 'forgiveness',
+      );
+      expect(paymentRow.amountRial, 700000000);
+      expect(forgivenessRow.amountRial, 50000000);
+    },
+  );
+
+  test(
+    'confirming an asset manage_obligation payment with forgiveness updates quantities',
+    () async {
+      final obligationRepository = ObligationRepository(db);
+      await obligationRepository.save(
+        counterparty: 'سارا',
+        isReceivable: true,
+        assetKind: AssetKind.gold,
+        quantity: AssetQuantity.tryParse('10')!,
+      );
+      final obligation = (await obligationRepository.list()).single;
+      final actionId = await proposeTool('manage_obligation', {
+        'action': 'add_payment',
+        'obligation_id': obligation.id,
+        'payment_quantity': 7,
+        'forgiveness_quantity': 1.5,
+      });
+      await confirmations.confirm(actionId);
+
+      final updated = await obligationRepository.findById(obligation.id);
+      expect(updated!.paidQuantityMicros, 7000000);
+      expect(updated.forgivenQuantityMicros, 1500000);
+      expect(updated.remainingQuantityMicros, 1500000);
+      final history = await obligationRepository
+          .watchPayments(obligation.id)
+          .first;
+      expect(history, hasLength(2));
+      expect(history.map((row) => row.kind).toSet(), {
+        'payment',
+        'forgiveness',
+      });
+      final paymentRow = history.singleWhere((row) => row.kind == 'payment');
+      final forgivenessRow = history.singleWhere(
+        (row) => row.kind == 'forgiveness',
+      );
+      expect(paymentRow.quantityMicros, 7000000);
+      expect(forgivenessRow.quantityMicros, 1500000);
+    },
+  );
+
   test('confirming a manage_loan delete removes schedule and ledger', () async {
     final loans = LoanRepository(db, OperationRepository(db));
     final loan = await loans.create(
