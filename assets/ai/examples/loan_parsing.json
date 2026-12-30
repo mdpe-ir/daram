@@ -22,6 +22,28 @@
           }
         }
       ]
+    },
+    {
+      "user": "یه وام ۱۰ میلیون با سود ۲۳ درصد گرفتم، ۲ ماهه از امروز، قسط‌هاش ۱۵ مهر و ۱۵ آبان ۱۴۰۴ به حساب ملتم.",
+      "assistant": "پیش‌نویس وام ۱۰ میلیون تومانی با سود ۲۳ درصد سالانه (۲ قسط) آماده تأیید است.",
+      "tool_calls": [
+        {
+          "name": "add_loan",
+          "arguments": {
+            "title": "وام بانکی ۱۰ میلیونی",
+            "principal_amount": 10000000,
+            "amount_unit": "toman",
+            "installment_count": 2,
+            "account": "حساب ملت",
+            "start_date": "1404/06/15",
+            "installment_due_dates": ["1404/07/15", "1404/08/15"],
+            "interest_information": {
+              "annual_interest_rate": 23,
+              "interest_method": "annuity"
+            }
+          }
+        }
+      ]
     }
   ]
 }

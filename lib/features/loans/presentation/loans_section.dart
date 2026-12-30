@@ -704,6 +704,7 @@ class _LoanEditorSheet extends ConsumerStatefulWidget {
 class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
   final _title = TextEditingController();
   final _principal = TextEditingController();
+  final _interestRate = TextEditingController();
   final _interest = TextEditingController();
   final _count = TextEditingController(text: '3');
   final _description = TextEditingController();
@@ -714,6 +715,18 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
   Rial? _parsedPrincipal;
   Rial? _parsedInterest;
   bool _busy = false;
+
+  double? get _parsedRate {
+    final text = PersianDigits.toLatin(
+      _interestRate.text,
+    ).replaceAll('%', '').replaceAll('٪', '').trim();
+    if (text.isEmpty) return null;
+    final value = double.tryParse(text);
+    if (value == null || value < 0 || value > LoanCalculator.maxInterestRate) {
+      return null;
+    }
+    return value;
+  }
 
   @override
   void initState() {
@@ -727,6 +740,7 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
   void dispose() {
     _title.dispose();
     _principal.dispose();
+    _interestRate.dispose();
     _interest.dispose();
     _count.dispose();
     _description.dispose();
@@ -738,13 +752,29 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
     final accounts =
         ref.watch(accountsStreamProvider).value ?? const <AccountWithBalance>[];
     final count = int.tryParse(PersianDigits.toLatin(_count.text)) ?? 0;
-    final installment = count > 0 && _parsedPrincipal != null
-        ? LoanCalculator.baseInstallment(
+    final rate = _parsedRate;
+    final calculated =
+        rate != null &&
+            rate > 0 &&
+            count > 0 &&
+            count <= LoanCalculator.maxInstallments &&
+            _parsedPrincipal != null &&
+            _parsedPrincipal! > Rial.zero
+        ? LoanCalculator.calculate(
             principal: _parsedPrincipal!,
-            interest: _parsedInterest ?? Rial.zero,
             installmentCount: count,
+            annualInterestRate: rate,
           )
-        : Rial.zero;
+        : null;
+    final effectiveInterest = calculated?.totalInterest ?? (_parsedInterest ?? Rial.zero);
+    final installment = calculated?.baseInstallment ??
+        (count > 0 && _parsedPrincipal != null
+            ? LoanCalculator.baseInstallment(
+                principal: _parsedPrincipal!,
+                interest: effectiveInterest,
+                installmentCount: count,
+              )
+            : Rial.zero);
 
     return DaramSheet(
       title: 'افزودن وام',
@@ -772,13 +802,24 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 14),
-          AmountField(
-            controller: _interest,
-            unit: _unit,
-            label: 'سود کل (اختیاری)',
-            allowZero: true,
-            onChanged: (value) => setState(() => _parsedInterest = value),
+          TextField(
+            controller: _interestRate,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'نرخ سود سالانه ٪ (اختیاری، مثلاً ۲۳)',
+            ),
+            onChanged: (_) => setState(() {}),
           ),
+          if (rate == null || rate == 0) ...[
+            const SizedBox(height: 14),
+            AmountField(
+              controller: _interest,
+              unit: _unit,
+              label: 'یا مبلغ سود کل (اختیاری)',
+              allowZero: true,
+              onChanged: (value) => setState(() => _parsedInterest = value),
+            ),
+          ],
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(12),
@@ -786,22 +827,43 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
               color: context.daram.surfaceMuted,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  LucideIcons.calculator,
-                  size: 16,
-                  color: context.daram.accent,
+                Row(
+                  children: [
+                    Icon(
+                      LucideIcons.calculator,
+                      size: 16,
+                      color: context.daram.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'مبلغ هر قسط: ',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    AmountText(
+                      installment,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  'مبلغ هر قسط: ',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                AmountText(
-                  installment,
-                  style: Theme.of(context).textTheme.labelMedium,
-                ),
+                if (effectiveInterest > Rial.zero) ...[
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const SizedBox(width: 24),
+                      Text(
+                        'سود کل محاسبه‌شده: ',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      AmountText(
+                        effectiveInterest,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -888,6 +950,7 @@ class _LoanEditorSheetState extends ConsumerState<_LoanEditorSheet> {
             title: title,
             principal: principal,
             interest: _parsedInterest ?? Rial.zero,
+            annualInterestRate: _parsedRate,
             installmentCount: count,
             accountId: _accountId,
             startDate: _start,

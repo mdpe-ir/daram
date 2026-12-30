@@ -334,6 +334,8 @@ class LoanDraft extends FinancialDraft {
     required this.startDate,
     required this.dueDates,
     this.interestRial = Rial.zero,
+    this.annualInterestRate,
+    this.interestMethod,
     this.installmentAmountRial,
     this.accountId,
     this.accountName,
@@ -342,10 +344,13 @@ class LoanDraft extends FinancialDraft {
 
   factory LoanDraft.fromPayload(Map<String, Object?> payload) {
     final rawDates = payload['dueDates'];
+    final rawRate = payload['annualInterestRate'];
     return LoanDraft(
       loanTitle: _string(payload, 'title'),
       principalRial: Rial(_int(payload, 'principalRial')),
       interestRial: Rial(_int(payload, 'interestRial')),
+      annualInterestRate: rawRate is num ? rawRate.toDouble() : null,
+      interestMethod: _stringOrNull(payload, 'interestMethod'),
       installmentCount: _int(payload, 'installmentCount'),
       installmentAmountRial:
           _intOrNull(payload, 'installmentAmountRial') == null
@@ -364,6 +369,8 @@ class LoanDraft extends FinancialDraft {
   final String loanTitle;
   final Rial principalRial;
   final Rial interestRial;
+  final double? annualInterestRate;
+  final String? interestMethod;
   final int installmentCount;
   final Rial? installmentAmountRial;
   final String? accountId;
@@ -387,8 +394,12 @@ class LoanDraft extends FinancialDraft {
     String? loanTitle,
     Rial? principalRial,
     Rial? interestRial,
+    double? annualInterestRate,
+    bool clearAnnualInterestRate = false,
+    String? interestMethod,
     int? installmentCount,
     Rial? installmentAmountRial,
+    bool clearInstallmentAmount = false,
     String? accountId,
     String? accountName,
     CalendarDate? startDate,
@@ -398,8 +409,14 @@ class LoanDraft extends FinancialDraft {
     loanTitle: loanTitle ?? this.loanTitle,
     principalRial: principalRial ?? this.principalRial,
     interestRial: interestRial ?? this.interestRial,
+    annualInterestRate: clearAnnualInterestRate
+        ? null
+        : annualInterestRate ?? this.annualInterestRate,
+    interestMethod: interestMethod ?? this.interestMethod,
     installmentCount: installmentCount ?? this.installmentCount,
-    installmentAmountRial: installmentAmountRial ?? this.installmentAmountRial,
+    installmentAmountRial: clearInstallmentAmount
+        ? null
+        : installmentAmountRial ?? this.installmentAmountRial,
     accountId: accountId ?? this.accountId,
     accountName: accountName ?? this.accountName,
     startDate: startDate ?? this.startDate,
@@ -412,6 +429,8 @@ class LoanDraft extends FinancialDraft {
     'title': loanTitle,
     'principalRial': principalRial.value,
     'interestRial': interestRial.value,
+    if (annualInterestRate != null) 'annualInterestRate': annualInterestRate,
+    if (interestMethod != null) 'interestMethod': interestMethod,
     'installmentCount': installmentCount,
     'installmentAmountRial': installmentAmountRial?.value,
     'accountId': accountId,

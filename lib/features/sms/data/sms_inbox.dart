@@ -59,12 +59,21 @@ class SmsInbox {
     });
   }
 
-  Stream<InboxSms> readSince(DateTime since) async* {
+  Stream<InboxSms> readSince(DateTime since) => _readMessages(since: since);
+
+  Stream<InboxSms> readRange(DateTime since, DateTime until) =>
+      _readMessages(since: since, until: until);
+
+  Stream<InboxSms> _readMessages({
+    required DateTime since,
+    DateTime? until,
+  }) async* {
     int? cursor;
     while (true) {
       final page =
           await _channel.invokeListMethod<Map<Object?, Object?>>('messages', {
             'since': since.millisecondsSinceEpoch,
+            if (until != null) 'until': until.millisecondsSinceEpoch,
             'beforeId': cursor,
           }) ??
           [];

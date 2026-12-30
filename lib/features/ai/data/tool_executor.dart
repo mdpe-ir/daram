@@ -32,6 +32,8 @@ import '../../dashboard/data/analytics_repository.dart';
 import '../../dashboard/domain/analytics.dart';
 import '../../loans/data/loan_repository.dart';
 import '../../loans/domain/loan.dart';
+import '../../loans/domain/loan_calculator.dart';
+import '../domain/math_evaluator.dart';
 import '../../obligations/data/obligation_repository.dart';
 import '../../obligations/domain/obligation.dart';
 import '../../sms/data/sms_review_repository.dart';
@@ -262,6 +264,8 @@ class ToolExecutor {
           defaultCurrency,
         ),
         DaramTool.getMarketRates => _getMarketRates(call, defaultCurrency),
+        DaramTool.calculate => _calculate(call, defaultCurrency),
+        DaramTool.calculateLoan => _calculateLoan(call, defaultCurrency),
         DaramTool.updateSettings => _updateSettings(call),
         null => _error(call, 'ابزار «${call.name}» شناخته نشد.'),
       };
@@ -628,9 +632,17 @@ class ToolExecutor {
     }
 
     var interest = Rial.zero;
+    double? annualRate;
+    LoanInterestMethod? interestMethod;
+    var hasExplicitTotalInterest = false;
     final interestInfo = args['interest_information'];
     if (interestInfo is Map) {
       final info = interestInfo.map((key, value) => MapEntry('$key', value));
+      final rawRate = info['annual_interest_rate'];
+      if (rawRate != null) {
+        annualRate = _parseRate(rawRate);
+        interestMethod = LoanInterestMethod.tryParse(info['interest_method']);
+      }
       final total = info['total_interest_amount'];
       if (total != null) {
         interest = _parser.parseMoney(
@@ -640,6 +652,7 @@ class ToolExecutor {
           field: 'مبلغ سود',
           allowZero: true,
         );
+        hasExplicitTotalInterest = true;
       }
     }
 
@@ -654,11 +667,66 @@ class ToolExecutor {
       );
     }
 
+    if (annualRate != null && annualRate > 0) {
+      final calc = LoanCalculator.calculate(
+        principal: principal,
+        installmentCount: count,
+        annualInterestRate: annualRate,
+        method: interestMethod ?? LoanInterestMethod.annuity,
+        startDate: start.date,
+        dueDates: dueDates,
+      );
+      interest = calc.totalInterest;
+      // Use the deterministic calculated installment so a model-guessed
+      // installment_amount cannot trigger a mismatch error on confirmation.
+      expectedInstallment = calc.baseInstallment;
+    } else if (!hasExplicitTotalInterest &&
+        expectedInstallment != null &&
+        expectedInstallment > Rial.zero) {
+      // Derive total interest from the user-provided installment amount.
+      final totalRepayment = expectedInstallment.value * count;
+      if (totalRepayment < principal.value) {
+        throw const ValidationException(
+          'مجموع اقساط از اصل وام کمتر است؛ مبلغ قسط یا تعداد اقساط را بررسی کنید.',
+        );
+      }
+      interest = Rial(totalRepayment - principal.value);
+    } else if (hasExplicitTotalInterest &&
+        expectedInstallment != null &&
+        expectedInstallment > Rial.zero) {
+      final base = LoanCalculator.baseInstallment(
+        principal: principal,
+        interest: interest,
+        installmentCount: count,
+      );
+      final tolerance = count > 1000 ? count : 1000;
+      if ((base - expectedInstallment).abs.value > tolerance) {
+        throw ValidationException(
+          'مبلغ قسط با تقسیم اصل و سود هم‌خوانی ندارد؛ مبلغ محاسبه‌شده ${MoneyFormatter(unit: defaultCurrency).format(base)} است.',
+        );
+      }
+    }
+
+    final displayFormatter = MoneyFormatter(unit: defaultCurrency);
+    final calculatedBase = expectedInstallment ??
+        LoanCalculator.baseInstallment(
+          principal: principal,
+          interest: interest,
+          installmentCount: count,
+        );
+    final summaryParts = <String>[
+      'وام «$title» با $count قسط',
+      'هر قسط ${displayFormatter.format(calculatedBase)}',
+      if (interest > Rial.zero) 'سود کل ${displayFormatter.format(interest)}',
+    ];
+
     return _DraftSpec(
       payload: <String, Object?>{
         'title': title,
         'principalRial': principal.value,
         'interestRial': interest.value,
+        'annualInterestRate': ?annualRate,
+        'interestMethod': ?interestMethod?.wireName,
         'installmentCount': count,
         'installmentAmountRial': expectedInstallment?.value,
         'accountId': account?.id,
@@ -667,7 +735,7 @@ class ToolExecutor {
         'dueDates': dueDates.map((date) => date.toIso()).toList(),
         'description': _optionalString(args['description']),
       },
-      summary: 'وام «$title» با $count قسط',
+      summary: summaryParts.join(' — '),
       userMessage: 'پیش‌نویس وام و جدول اقساط آماده تأیید است.',
     );
   }
@@ -1896,6 +1964,8 @@ class ToolExecutor {
           DaramTool.updatePendingDraft ||
           DaramTool.cancelPendingDraft ||
           DaramTool.getMarketRates ||
+          DaramTool.calculate ||
+          DaramTool.calculateLoan ||
           DaramTool.updateSettings:
         throw const ValidationException('این پیش‌نویس قابل ویرایش نیست.');
     }
@@ -2011,10 +2081,17 @@ class ToolExecutor {
     if (payload['installmentAmountRial'] != null)
       'installment_amount': payload['installmentAmountRial'],
     if (payload['accountId'] != null) 'account': payload['accountId'],
-    if (payload['interestRial'] != null)
+    if (payload['interestRial'] != null || payload['annualInterestRate'] != null)
       'interest_information': {
-        'total_interest_amount': payload['interestRial'],
-        'amount_unit': 'rial',
+        if (payload['annualInterestRate'] != null)
+          'annual_interest_rate': payload['annualInterestRate'],
+        if (payload['interestMethod'] != null)
+          'interest_method': payload['interestMethod'],
+        if (payload['annualInterestRate'] == null &&
+            payload['interestRial'] != null) ...{
+          'total_interest_amount': payload['interestRial'],
+          'amount_unit': 'rial',
+        },
       },
     if (payload['description'] != null) 'description': payload['description'],
   };
@@ -4166,6 +4243,247 @@ class ToolExecutor {
           cryptoBySymbol(symbol)?.nameFa ??
           symbol,
   };
+
+  // ---------------------------------------------------------------------------
+  // Deterministic math & bank loan calculators
+  // ---------------------------------------------------------------------------
+
+  Future<ToolExecution> _calculate(
+    ToolCall call,
+    CurrencyUnit defaultCurrency,
+  ) async {
+    final args = call.arguments;
+    final singleExpr = _optionalString(args['expression']);
+    final rawBatch = args['expressions'];
+    if (singleExpr == null && (rawBatch is! List || rawBatch.isEmpty)) {
+      throw const ValidationException(
+        'حداقل یکی از expression یا expressions باید ارسال شود.',
+      );
+    }
+
+    final unit = CurrencyUnit.tryParse(args['amount_unit']);
+    final roundDecimals = args['round_decimals'] is num
+        ? (args['round_decimals'] as num).toInt()
+        : null;
+    final formatter = MoneyFormatter(unit: unit ?? defaultCurrency);
+
+    Map<String, Object?> evaluateOne(String expr, {String? label}) {
+      var value = MathEvaluator.evaluate(expr);
+      if (roundDecimals != null) {
+        final factor = _pow10(roundDecimals);
+        value = (value * factor).roundToDouble() / factor;
+      }
+      final roundedInt = value.round();
+      final isExactInt = (value - roundedInt).abs() < 1e-9;
+      final formattedNumber = isExactInt
+          ? PersianDigits.toPersian(_groupInt(roundedInt))
+          : PersianDigits.toPersian(_formatConvertedNumber(value));
+
+      String? moneyDisplay;
+      if (unit != null) {
+        final rialVal = unit == CurrencyUnit.toman
+            ? (value * 10).round()
+            : value.round();
+        moneyDisplay = formatter.format(Rial(rialVal));
+      }
+
+      return <String, Object?>{
+        if (label != null && label.isNotEmpty) 'label': label,
+        'expression': expr,
+        'result': isExactInt ? roundedInt : value,
+        'rounded': roundedInt,
+        'result_fa': formattedNumber,
+        'amount_display': ?moneyDisplay,
+      };
+    }
+
+    if (rawBatch is List && rawBatch.isNotEmpty) {
+      final results = <Map<String, Object?>>[];
+      for (final item in rawBatch) {
+        if (item is! Map) {
+          throw const ValidationException('هر مورد در expressions باید آبجکت باشد.');
+        }
+        final expr = _parser.requireString(
+          item['expression'],
+          field: 'عبارت ریاضی',
+        );
+        final label = _optionalString(item['label']);
+        results.add(evaluateOne(expr, label: label));
+      }
+      return ToolExecution(
+        toolCallId: call.id,
+        toolName: call.name,
+        ok: true,
+        content: jsonEncode({
+          'ok': true,
+          'results': results,
+          if (unit != null) 'amount_unit': unit.name,
+        }),
+      );
+    }
+
+    final single = evaluateOne(singleExpr!);
+    return ToolExecution(
+      toolCallId: call.id,
+      toolName: call.name,
+      ok: true,
+      content: jsonEncode({
+        'ok': true,
+        ...single,
+        if (unit != null) 'amount_unit': unit.name,
+      }),
+    );
+  }
+
+  Future<ToolExecution> _calculateLoan(
+    ToolCall call,
+    CurrencyUnit defaultCurrency,
+  ) async {
+    final args = call.arguments;
+    final principal = _parser.parseMoney(
+      args['principal_amount'],
+      args['amount_unit'],
+      fallbackUnit: defaultCurrency,
+      field: 'مبلغ اصل وام',
+    );
+    final count = _parser.parseInteger(
+      args['installment_count'],
+      field: 'تعداد اقساط',
+      min: 1,
+      max: LoanCalculator.maxInstallments,
+    );
+    final startDate = args['start_date'] != null
+        ? _parser.parseDate(args['start_date'], field: 'تاریخ شروع').date
+        : CalendarDate.today();
+
+    final rawRate = args['annual_interest_rate'];
+    final rawInstallment = args['installment_amount'];
+
+    final LoanCalculationResult calc;
+    if (rawRate != null) {
+      final rate = _parseRate(rawRate);
+      final method = LoanInterestMethod.tryParse(args['interest_method']);
+      calc = LoanCalculator.calculate(
+        principal: principal,
+        installmentCount: count,
+        annualInterestRate: rate,
+        method: method,
+        startDate: startDate,
+      );
+    } else if (rawInstallment != null) {
+      final installmentAmount = _parser.parseMoney(
+        rawInstallment,
+        args['amount_unit'],
+        fallbackUnit: defaultCurrency,
+        field: 'مبلغ قسط',
+      );
+      calc = LoanCalculator.calculateFromInstallment(
+        principal: principal,
+        installmentCount: count,
+        installmentAmount: installmentAmount,
+        startDate: startDate,
+      );
+    } else {
+      calc = LoanCalculator.calculate(
+        principal: principal,
+        installmentCount: count,
+        annualInterestRate: 0,
+        startDate: startDate,
+      );
+    }
+
+    final displayUnit =
+        CurrencyUnit.tryParse(args['amount_unit']) ?? defaultCurrency;
+    final formatter = MoneyFormatter(unit: displayUnit);
+    final dateFormatter = JalaliText();
+    final divisor = displayUnit == CurrencyUnit.toman ? 10 : 1;
+
+    // Limit schedule rows in JSON to avoid bloating context on 120+ month loans.
+    const maxPreviewRows = 24;
+    final schedulePreview = calc.schedule
+        .take(maxPreviewRows)
+        .map(
+          (item) => {
+            'number': item.number,
+            'due_date': CalendarDate.fromStored(item.dueDate).toIso(),
+            'due_date_jalali': dateFormatter.date(
+              CalendarDate.fromStored(item.dueDate),
+            ),
+            'amount_rial': item.amountRial.value,
+            'amount_display': formatter.format(item.amountRial),
+            'principal_rial': item.principalRial.value,
+            'principal_display': formatter.format(item.principalRial),
+            'interest_rial': item.interestRial.value,
+            'interest_display': formatter.format(item.interestRial),
+          },
+        )
+        .toList();
+
+    return ToolExecution(
+      toolCallId: call.id,
+      toolName: call.name,
+      ok: true,
+      content: jsonEncode({
+        'ok': true,
+        'method': calc.method.wireName,
+        'method_label_fa': calc.method.labelFa,
+        'annual_interest_rate_percent': double.parse(
+          calc.annualInterestRate.toStringAsFixed(2),
+        ),
+        'amount_unit': displayUnit.name,
+        'installment_count': calc.installmentCount,
+        'principal_rial': calc.principal.value,
+        'principal_in_unit': calc.principal.value / divisor,
+        'principal_display': formatter.format(calc.principal),
+        'total_interest_rial': calc.totalInterest.value,
+        'total_interest_in_unit': calc.totalInterest.value / divisor,
+        'total_interest_display': formatter.format(calc.totalInterest),
+        'total_repayment_rial': calc.totalRepayment.value,
+        'total_repayment_in_unit': calc.totalRepayment.value / divisor,
+        'total_repayment_display': formatter.format(calc.totalRepayment),
+        'installment_amount_rial': calc.baseInstallment.value,
+        'installment_amount_in_unit': calc.baseInstallment.value / divisor,
+        'installment_amount_display': formatter.format(calc.baseInstallment),
+        'last_installment_amount_rial': calc.lastInstallment.value,
+        'last_installment_amount_display': formatter.format(
+          calc.lastInstallment,
+        ),
+        'schedule_preview': schedulePreview,
+        'schedule_truncated': calc.schedule.length > maxPreviewRows,
+      }),
+    );
+  }
+
+  double _parseRate(Object? raw) {
+    if (raw is num) return raw.toDouble();
+    if (raw is String) {
+      final cleaned = PersianDigits.toLatin(
+        raw,
+      ).replaceAll('%', '').replaceAll('٪', '').trim();
+      final parsed = double.tryParse(cleaned);
+      if (parsed != null) return parsed;
+    }
+    throw const ValidationException('نرخ سود معتبر نیست.');
+  }
+
+  double _pow10(int decimals) {
+    var result = 1.0;
+    for (var i = 0; i < decimals; i++) {
+      result *= 10.0;
+    }
+    return result;
+  }
+
+  String _groupInt(int value) {
+    final negative = value < 0;
+    final digits = value.abs().toString();
+    final buffer = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) buffer.write('٬');
+      buffer.write(digits[i]);
+    }
+    return negative ? '-$buffer' : '$buffer';
+  }
 
   String _formatConvertedNumber(double value) {
     if (value == 0) return '0';

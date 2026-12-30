@@ -31,6 +31,8 @@ class LoanRepository {
     required CalendarDate startDate,
     required String operationId,
     Rial interest = Rial.zero,
+    double? annualInterestRate,
+    LoanInterestMethod interestMethod = LoanInterestMethod.annuity,
     String? accountId,
     String? description,
     List<CalendarDate> dueDates = const [],
@@ -45,23 +47,57 @@ class LoanRepository {
       await _account(accountId);
     }
 
-    final schedule = LoanCalculator.buildSchedule(
-      principal: principal,
-      interest: interest,
-      installmentCount: installmentCount,
-      startDate: startDate,
-      dueDates: dueDates,
-    );
+    var effectiveInterest = interest;
+    final List<InstallmentDraft> schedule;
+    final Rial base;
 
-    final base = LoanCalculator.baseInstallment(
-      principal: principal,
-      interest: interest,
-      installmentCount: installmentCount,
-    );
+    if (annualInterestRate != null && annualInterestRate > 0) {
+      final calc = LoanCalculator.calculate(
+        principal: principal,
+        installmentCount: installmentCount,
+        annualInterestRate: annualInterestRate,
+        method: interestMethod,
+        startDate: startDate,
+        dueDates: dueDates,
+      );
+      effectiveInterest = calc.totalInterest;
+      schedule = calc.schedule;
+      base = calc.baseInstallment;
+    } else {
+      // When the user provides an installment amount without specifying total
+      // interest, derive total interest instead of rejecting the loan.
+      if (effectiveInterest == Rial.zero &&
+          expectedInstallmentAmount != null &&
+          expectedInstallmentAmount > Rial.zero) {
+        final totalFromInstallments =
+            expectedInstallmentAmount.value * installmentCount;
+        if (totalFromInstallments < principal.value) {
+          throw const ValidationException(
+            'مجموع اقساط از اصل وام کمتر است؛ مبلغ قسط یا تعداد اقساط را بررسی کنید.',
+          );
+        }
+        effectiveInterest = Rial(totalFromInstallments - principal.value);
+      }
+
+      schedule = LoanCalculator.buildSchedule(
+        principal: principal,
+        interest: effectiveInterest,
+        installmentCount: installmentCount,
+        startDate: startDate,
+        dueDates: dueDates,
+      );
+      base = LoanCalculator.baseInstallment(
+        principal: principal,
+        interest: effectiveInterest,
+        installmentCount: installmentCount,
+      );
+    }
+
     if (expectedInstallmentAmount != null &&
         expectedInstallmentAmount > Rial.zero) {
       final difference = (base - expectedInstallmentAmount).abs.value;
-      if (difference > installmentCount) {
+      final tolerance = installmentCount > 1000 ? installmentCount : 1000;
+      if (difference > tolerance) {
         throw ValidationException(
           'مبلغ قسط با تقسیم اصل و سود هم‌خوانی ندارد؛ مبلغ محاسبه‌شده ${MoneyFormatter().format(base)} است.',
         );
@@ -85,7 +121,7 @@ class LoanRepository {
               id: loanId,
               title: trimmedTitle,
               principalAmountRial: principal.value,
-              interestAmountRial: Value(interest.value),
+              interestAmountRial: Value(effectiveInterest.value),
               installmentCount: installmentCount,
               installmentAmountRial: base.value,
               accountId: Value(accountId),

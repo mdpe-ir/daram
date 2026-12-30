@@ -6,6 +6,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../data/database/app_database.dart';
 import '../data/sms_auto_suggest_service.dart';
 import '../data/sms_inbox.dart';
+import '../data/sms_nearby_matcher.dart';
 import '../data/sms_review_repository.dart';
 import '../domain/sms_message.dart';
 import 'sms_controller.dart';
@@ -49,30 +50,47 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
     try {
       final body = await inbox.message(sourceId);
       if (body == null) return null;
-      final masked = SmsShape(
+      final shape = SmsShape(
         InboxSms(
           id: sourceId,
           sender: row.sender,
           body: body,
           date: row.receivedAt,
         ),
-      ).aiTemplate;
-      return masked.trim().isEmpty ? null : masked;
+      );
+      return SmsNearbyMatcher.truncateTemplate(shape.template);
     } on Object {
       return null;
     }
   }
 
+  final draft = SmsReviewRepository.draftOf(row);
   var template = row.template;
   String? contextTemplate;
+  var relatedMessages = const <Map<String, Object?>>[];
   if (SmsInbox.supported) {
     template = await readMaskedTemplate(row.id) ?? row.template;
-    if (row.contextMessageId case final receipt?) {
+    var nearby = const <MatchedNearbySms>[];
+    try {
+      if (await inbox.hasPermission()) {
+        nearby = await SmsNearbyMatcher.findMatches(
+          inbox: inbox,
+          targetId: row.id,
+          receivedAt: row.receivedAt,
+          amountRial: draft.amountRial,
+        );
+      }
+    } on Object {
+      nearby = const [];
+    }
+    relatedMessages = [for (final item in nearby) item.toJson()];
+    final matchedIds = {for (final item in nearby) item.id};
+    if (row.contextMessageId case final receipt?
+        when !matchedIds.contains(receipt)) {
       contextTemplate = await readMaskedTemplate(receipt);
     }
   }
 
-  final draft = SmsReviewRepository.draftOf(row);
   final service = SmsAutoSuggestService(
     providerRegistry.forKind(config.provider),
     config,
@@ -83,6 +101,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
     currentDescription: draft.description,
     template: template,
     contextTemplate: contextTemplate,
+    relatedMessages: relatedMessages,
     categories: categoryMap,
     history: history,
   );

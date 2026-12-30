@@ -620,6 +620,28 @@ void main() {
         'settings.currency_unit': 'toman',
         'ai.model': 'test-model',
       });
+      const channel = MethodChannel('ir.daram.daram/sms');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final receivedAt = DateTime.utc(2026, 11, 6, 10);
+      final channelCalls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        channelCalls.add(call.method);
+        return switch (call.method) {
+          'hasPermission' => true,
+          'messages' => [
+            {
+              'id': 9,
+              'sender': 'PARK',
+              'date': receivedAt
+                  .subtract(const Duration(seconds: 25))
+                  .millisecondsSinceEpoch,
+              'body': 'پارکینگ برج میلاد\nمبلغ ۲۰۰٬۰۰۰ تومان پرداخت شد',
+            },
+          ],
+          _ => null,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final prefs = await SharedPreferences.getInstance();
       final db = AppDatabase.memory();
       addTearDown(db.close);
@@ -693,7 +715,16 @@ void main() {
       final request = provider.lastMessages!.last.content;
       final body = jsonDecode(request) as Map<String, Object?>;
       expect(body['template'], 'برداشت: [n0] ریال');
+      expect(channelCalls, containsAll(['hasPermission', 'messages']));
+      final related = body['related_messages'] as List<Object?>;
+      expect(related, hasLength(1));
+      final firstRelated = related.single as Map<String, Object?>;
+      expect(firstRelated['sender'], 'PARK');
+      expect(firstRelated['template'], contains('پارکینگ برج میلاد'));
+      expect(firstRelated['template'], contains('[n0]'));
+      expect(firstRelated['offsetSeconds'], -25);
       expect(request, isNot(contains('2000000')));
+      expect(request, isNot(contains('۲۰۰')));
       expect(request, isNot(contains('حساب ملت')));
 
       final row = await (db.select(

@@ -53,6 +53,7 @@ class MainActivity : FlutterActivity() {
                 "messages" -> read(result) {
                     messages(
                         call.argument<Number>("since")?.toLong() ?: 0L,
+                        call.argument<Number>("until")?.toLong(),
                         call.argument<Number>("beforeId")?.toLong(),
                     )
                 }
@@ -124,12 +125,26 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun messages(since: Long, beforeId: Long?): List<Map<String, Any>> {
-        val where = if (beforeId == null) "date >= ?" else "date >= ? AND _id < ?"
-        val args = if (beforeId == null) arrayOf(since.toString())
-            else arrayOf(since.toString(), beforeId.toString())
+    private fun messages(since: Long, until: Long?, beforeId: Long?): List<Map<String, Any>> {
+        val clauses = mutableListOf("date >= ?")
+        val args = mutableListOf(since.toString())
+        if (until != null) {
+            clauses.add("date <= ?")
+            args.add(until.toString())
+        }
+        if (beforeId != null) {
+            clauses.add("_id < ?")
+            args.add(beforeId.toString())
+        }
+        val where = clauses.joinToString(" AND ")
         val rows = mutableListOf<Map<String, Any>>()
-        contentResolver.query(inbox, arrayOf("_id", "address", "body", "date"), where, args, "_id DESC")
+        contentResolver.query(
+            inbox,
+            arrayOf("_id", "address", "body", "date"),
+            where,
+            args.toTypedArray(),
+            "_id DESC",
+        )
             ?.use { cursor ->
                 var examined = 0
                 while (examined < PAGE_SIZE && cursor.moveToNext()) {

@@ -8,6 +8,7 @@ import '../../ai/domain/tool.dart';
 import '../../assets/data/asset_repository.dart';
 import '../../assets/domain/asset_quantity.dart';
 import '../../loans/data/loan_repository.dart';
+import '../../loans/domain/loan_calculator.dart';
 import '../../obligations/data/obligation_repository.dart';
 import '../../transactions/data/operation_repository.dart';
 import '../../transactions/data/transaction_repository.dart';
@@ -127,6 +128,8 @@ class ConfirmationService {
           title: draft.loanTitle,
           principal: draft.principalRial,
           interest: draft.interestRial,
+          annualInterestRate: draft.annualInterestRate,
+          interestMethod: LoanInterestMethod.tryParse(draft.interestMethod),
           installmentCount: draft.installmentCount,
           accountId: draft.accountId,
           startDate: draft.startDate,
@@ -168,6 +171,8 @@ class ConfirmationService {
           DaramTool.updatePendingDraft ||
           DaramTool.cancelPendingDraft ||
           DaramTool.getMarketRates ||
+          DaramTool.calculate ||
+          DaramTool.calculateLoan ||
           DaramTool.updateSettings ||
           null:
         throw const ValidationException('این پیش‌نویس قابل تأیید نیست.');

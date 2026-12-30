@@ -633,13 +633,26 @@ class _LoanEditorState extends ConsumerState<_LoanEditor> {
         int.tryParse(PersianDigits.toLatin(_count.text)) ??
         widget.draft.installmentCount;
     final principal = _parsedPrincipal ?? widget.draft.principalRial;
-    final installment = count > 0
-        ? LoanCalculator.baseInstallment(
+    final rate = widget.draft.annualInterestRate;
+    final method = LoanInterestMethod.tryParse(widget.draft.interestMethod);
+    final calculated =
+        rate != null && rate > 0 && count > 0 && principal > Rial.zero
+        ? LoanCalculator.calculate(
             principal: principal,
-            interest: widget.draft.interestRial,
             installmentCount: count,
+            annualInterestRate: rate,
+            method: method,
           )
-        : Rial.zero;
+        : null;
+    final effectiveInterest = calculated?.totalInterest ?? widget.draft.interestRial;
+    final installment = calculated?.baseInstallment ??
+        (count > 0
+            ? LoanCalculator.baseInstallment(
+                principal: principal,
+                interest: effectiveInterest,
+                installmentCount: count,
+              )
+            : Rial.zero);
 
     return _BaseEditor(
       title: 'ویرایش وام',
@@ -669,10 +682,21 @@ class _LoanEditorState extends ConsumerState<_LoanEditor> {
               .map((item) => item.account.accountName)
               .firstOrNull;
         }
+        final recalculated = rate != null && rate > 0
+            ? LoanCalculator.calculate(
+                principal: _parsedPrincipal!,
+                installmentCount: parsedCount,
+                annualInterestRate: rate,
+                method: method,
+              )
+            : null;
         final draft = widget.draft.copyWith(
           loanTitle: _title.text.trim(),
           principalRial: _parsedPrincipal,
+          interestRial: recalculated?.totalInterest ?? widget.draft.interestRial,
           installmentCount: parsedCount,
+          installmentAmountRial: recalculated?.baseInstallment,
+          clearInstallmentAmount: recalculated == null,
           accountId: _accountId,
           accountName: name,
           startDate: _start,

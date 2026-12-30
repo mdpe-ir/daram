@@ -11,7 +11,10 @@ import 'package:daram/features/ai/domain/ai_provider.dart';
 import 'package:daram/features/categories/domain/category.dart';
 import 'package:daram/features/chat/domain/drafts.dart';
 import 'package:daram/features/sms/data/sms_auto_suggest_service.dart';
+import 'package:daram/features/sms/data/sms_inbox.dart';
+import 'package:daram/features/sms/data/sms_nearby_matcher.dart';
 import 'package:daram/features/sms/data/sms_review_repository.dart';
+import 'package:daram/features/sms/domain/sms_message.dart';
 import 'package:daram/features/transactions/data/operation_repository.dart';
 import 'package:daram/features/transactions/data/transaction_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +70,7 @@ class _FakeProvider implements AIProvider {
 Future<SmsAutoSuggestion> _suggest(
   _FakeProvider provider, {
   String? contextTemplate,
+  List<Map<String, Object?>> relatedMessages = const [],
   List<Map<String, Object?>> history = const [],
 }) => SmsAutoSuggestService(provider, _config).suggest(
   currentType: TransactionType.expense,
@@ -74,6 +78,7 @@ Future<SmsAutoSuggestion> _suggest(
   currentDescription: 'قدیمی',
   template: 'برداشت: [n0] ریال',
   contextTemplate: contextTemplate,
+  relatedMessages: relatedMessages,
   categories: _categories,
   history: history,
 );
@@ -147,6 +152,7 @@ void main() {
         final body = jsonDecode(userMessage.content) as Map<String, Object?>;
         expect(body['template'], 'برداشت: [n0] ریال');
         expect(body['context_template'], 'برداشت: [n0] ریال از [link]');
+        expect(body.containsKey('related_messages'), isFalse);
         expect(body['categories'], _categories);
         expect(body['history'], history);
         final current = body['current'] as Map<String, Object?>;
@@ -159,6 +165,27 @@ void main() {
         expect(result.description, 'پارکینگ');
       },
     );
+
+    test('forwards related_messages when provided', () async {
+      final provider = _FakeProvider(
+        reply: '{"type":"expense","categoryId":"cat_food","description":"کافه لمیز"}',
+      );
+      final related = [
+        {
+          'sender': 'LAMIZ',
+          'template': 'کافه لمیز\nمبلغ [n0] تومان پرداخت شد',
+          'offsetSeconds': -15,
+        },
+      ];
+
+      final result = await _suggest(provider, relatedMessages: related);
+
+      final body =
+          jsonDecode(provider.messages!.last.content) as Map<String, Object?>;
+      expect(body['related_messages'], related);
+      expect(result.categoryId, 'cat_food');
+      expect(result.description, 'کافه لمیز');
+    });
 
     test(
       'drops a category whose type does not match the suggested type',
@@ -499,4 +526,180 @@ void main() {
       ]);
     },
   );
+
+  group('SmsNearbyMatcher', () {
+    test('matches Rial, Toman, Persian, Arabic, English digits and scale words', () {
+      const targetRial = 2500000; // 250,000 Toman
+      final shouldMatch = [
+        'پرداخت موفق در داروخانه\n2,500,000 ریال',
+        'پرداخت موفق\n۲٬۵۰۰٬۰۰۰ ریال',
+        'پرداخت موفق\n٢٬٥٠٠٬٠٠٠ ریال',
+        'اسنپ\nهزینه سفر ۲۵۰٬۰۰۰ تومان پرداخت شد',
+        'دیجی‌کالا: سفارش به مبلغ 250000 تومان ثبت شد',
+        'کافه لمیز\nمبلغ 250,000 ثبت شد',
+        'خرید شما به مبلغ 2500000 انجام شد',
+        'پارکینگ برج میلاد ۲۵۰ هزار تومن',
+        'خرید ۲.۵ میلیون ریال',
+        'خرید ۲٫۵ میلیون ریال',
+        'مبلغ 250000تومان بدون فاصله',
+      ];
+      for (final body in shouldMatch) {
+        final shape = SmsShape(
+          InboxSms(
+            id: 'x',
+            sender: 'SHOP',
+            body: body,
+            date: DateTime.utc(2026, 1, 1),
+          ),
+        );
+        expect(
+          SmsNearbyMatcher.containsMatchingAmount(shape.text, targetRial),
+          isTrue,
+          reason: body,
+        );
+      }
+    });
+
+    test('matches decimal million toman amounts accurately', () {
+      const targetRial = 25000000; // 2.5 million Toman
+      final shape = SmsShape(
+        InboxSms(
+          id: 'x',
+          sender: 'SHOP',
+          body: 'سفارش شما به مبلغ ۲٫۵ میلیون تومان ثبت شد',
+          date: DateTime.utc(2026, 1, 1),
+        ),
+      );
+      expect(
+        SmsNearbyMatcher.containsMatchingAmount(shape.text, targetRial),
+        isTrue,
+      );
+    });
+
+    test('rejects unit mismatches, balances, and non-amount identifiers', () {
+      const targetRial = 2500000; // 250,000 Toman
+      final shouldNotMatch = [
+        'مبلغ 250,000 ریال', // 10x smaller explicit Rial
+        'مبلغ 2,500,000 تومان', // 10x larger explicit Toman
+        'موجودی کیف پول: 250,000 تومان',
+        'مانده: 2,500,000 ریال',
+        'کد پیگیری: 250000',
+        'سفارش DKC-250000 ثبت شد',
+        'کد تخفیف ۵۰٬۰۰۰ تومانی',
+      ];
+      for (final body in shouldNotMatch) {
+        final shape = SmsShape(
+          InboxSms(
+            id: 'x',
+            sender: 'SHOP',
+            body: body,
+            date: DateTime.utc(2026, 1, 1),
+          ),
+        );
+        expect(
+          SmsNearbyMatcher.containsMatchingAmount(shape.text, targetRial),
+          isFalse,
+          reason: body,
+        );
+      }
+    });
+
+    test(
+      'scans all senders within ±3 minutes, excludes OTP/failed/self, masks numbers and personal senders',
+      () async {
+        final base = DateTime.utc(2026, 5, 1, 12, 0, 0);
+        final inbox = _FakeRangeInbox([
+          // The bank SMS itself (must be excluded)
+          InboxSms(
+            id: 'bank-1',
+            sender: '1001',
+            body: 'بانک ملت\nبرداشت: 2,500,000 ریال',
+            date: base,
+          ),
+          // Matching merchant SMS 20s before (keep named sender, keep store line, mask numbers/links)
+          InboxSms(
+            id: 'snapp-1',
+            sender: 'SNAPP',
+            body: 'اسنپ‌فود\nسفارش از برگرلند به مبلغ ۲۵۰٬۰۰۰ تومان\nhttps://snappfood.ir/o/123',
+            date: base.subtract(const Duration(seconds: 20)),
+          ),
+          // Matching SMS from personal mobile 10s after (mask sender -> null)
+          InboxSms(
+            id: 'personal-1',
+            sender: '09123456789',
+            body: 'ممنون ۲۵۰ هزار تومن رسید',
+            date: base.add(const Duration(seconds: 10)),
+          ),
+          // OTP with same amount (must be excluded)
+          InboxSms(
+            id: 'otp-1',
+            sender: '1001',
+            body: 'رمز پویا: 654321\nمبلغ خرید: 2,500,000 ریال',
+            date: base.subtract(const Duration(seconds: 5)),
+          ),
+          // Failed transaction with same amount (must be excluded)
+          InboxSms(
+            id: 'failed-1',
+            sender: 'POS',
+            body: 'تراکنش 250,000 تومان ناموفق بود',
+            date: base.subtract(const Duration(seconds: 15)),
+          ),
+          // Outside 3-minute window (must be excluded)
+          InboxSms(
+            id: 'too-old',
+            sender: 'DIGIKALA',
+            body: 'دیجی‌کالا: مبلغ 250,000 تومان پرداخت شد',
+            date: base.subtract(const Duration(minutes: 3, seconds: 1)),
+          ),
+          // Different amount within window (must be excluded)
+          InboxSms(
+            id: 'other-amount',
+            sender: 'TAPSI',
+            body: 'تپسی: هزینه سفر ۹۰٬۰۰۰ تومان',
+            date: base.add(const Duration(seconds: 30)),
+          ),
+        ]);
+
+        final matches = await SmsNearbyMatcher.findMatches(
+          inbox: inbox,
+          targetId: 'bank-1',
+          receivedAt: base,
+          amountRial: Rial(2500000),
+        );
+
+        expect(matches.map((m) => m.id).toList(), ['personal-1', 'snapp-1']);
+
+        // Closest first: personal-1 (+10s), sender masked
+        expect(matches[0].sender, isNull);
+        expect(matches[0].offsetSeconds, 10);
+        expect(matches[0].template, 'ممنون [n0] هزار تومن رسید');
+        expect(matches[0].toJson().containsKey('sender'), isFalse);
+
+        // Second: snapp-1 (-20s), service sender kept, store line kept, digits & link masked
+        expect(matches[1].sender, 'SNAPP');
+        expect(matches[1].offsetSeconds, -20);
+        expect(matches[1].template, contains('اسنپ فود'));
+        expect(matches[1].template, contains('برگرلند'));
+        expect(matches[1].template, contains('[n0]'));
+        expect(matches[1].template, contains('[link]'));
+        expect(matches[1].template, isNot(contains('250')));
+        expect(matches[1].template, isNot(contains('۲۵۰')));
+        expect(matches[1].template, isNot(contains('snappfood.ir')));
+      },
+    );
+  });
+}
+
+class _FakeRangeInbox extends SmsInbox {
+  _FakeRangeInbox(this.messages);
+
+  final List<InboxSms> messages;
+
+  @override
+  Stream<InboxSms> readRange(DateTime since, DateTime until) =>
+      Stream.fromIterable(
+        messages.where(
+          (sms) => !sms.date.isBefore(since) && !sms.date.isAfter(until),
+        ),
+      );
 }

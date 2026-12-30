@@ -28,6 +28,8 @@ enum DaramTool {
   manageAsset('manage_asset'),
   manageObligation('manage_obligation'),
   getMarketRates('get_market_rates'),
+  calculate('calculate'),
+  calculateLoan('calculate_loan'),
   updateSettings('update_settings');
 
   const DaramTool(this.toolName);
@@ -69,7 +71,9 @@ enum DaramTool {
     DaramTool.financialOverview ||
     DaramTool.generateReport ||
     DaramTool.reviewSmsSuggestions ||
-    DaramTool.getMarketRates => false,
+    DaramTool.getMarketRates ||
+    DaramTool.calculate ||
+    DaramTool.calculateLoan => false,
   };
 
   /// Tools which decide the fate of one existing SMS suggestion.

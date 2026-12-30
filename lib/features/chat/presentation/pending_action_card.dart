@@ -336,7 +336,25 @@ class _DraftDetails extends StatelessWidget {
           ..add((
             'تعداد اقساط',
             _text(context, PersianDigits.toPersian('${d.installmentCount}')),
-          ))
+          ));
+        if (d.interestRial > Rial.zero) {
+          final rateSuffix = d.annualInterestRate != null
+              ? ' (${PersianDigits.toPersian(d.annualInterestRate!.toStringAsFixed(d.annualInterestRate! % 1 == 0 ? 0 : 1))}٪)'
+              : '';
+          rows
+            ..add((
+              'سود کل$rateSuffix',
+              _text(context, format.money.format(d.interestRial)),
+            ))
+            ..add((
+              'مجموع بازپرداخت',
+              _text(
+                context,
+                format.money.format(d.principalRial + d.interestRial),
+              ),
+            ));
+        }
+        rows
           ..add(('هر قسط', _text(context, format.money.format(installment))))
           ..add(('حساب', _text(context, d.accountName ?? 'بدون حساب')))
           ..add((

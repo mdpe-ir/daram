@@ -1,0 +1,51 @@
+{
+  "name": "calculate_loan",
+  "description": "محاسبهٔ قطعی سود، مبلغ هر قسط، مجموع بازپرداخت و جدول اقساط وام بانکی از روی نرخ سود سالانه یا از روی مبلغ هر قسط. این ابزار فقط محاسبه می‌کند و وامی ثبت نمی‌کند.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "principal_amount": {
+        "type": "number",
+        "minimum": 1,
+        "description": "مبلغ اصل وام به واحد amount_unit."
+      },
+      "amount_unit": {
+        "type": "string",
+        "enum": ["toman", "rial"],
+        "description": "واحد مبلغ اصل وام و قسط."
+      },
+      "installment_count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 360,
+        "description": "تعداد اقساط (ماه)."
+      },
+      "annual_interest_rate": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1000,
+        "description": "نرخ سود سالانه به درصد (مثلاً 23 برای ۲۳ درصد). در روش flat_total درصد سود کل دوره است."
+      },
+      "interest_method": {
+        "type": "string",
+        "enum": ["annuity", "iranian_old", "flat_annual", "flat_total"],
+        "description": "روش محاسبهٔ سود: annuity (اقساط مساوی بانکی / فرمول جدید بانک مرکزی — پیش‌فرض)، iranian_old (فرمول قدیم بانک مرکزی)، flat_annual (سود ساده سالانه)، flat_total (درصد ثابت روی کل وام)."
+      },
+      "installment_amount": {
+        "type": "number",
+        "minimum": 1,
+        "description": "اگر نرخ سود مشخص نیست ولی مبلغ هر قسط را کاربر گفته، اینجا بده تا سود کل و نرخ سود تقریبی محاسبه شود."
+      },
+      "start_date": {
+        "type": "string",
+        "description": "تاریخ شروع اختیاری برای نمایش تاریخ سررسیدهای پیشنهادی (ISO یا شمسی)."
+      }
+    },
+    "required": [
+      "principal_amount",
+      "amount_unit",
+      "installment_count"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "add_loan",
-  "description": "ثبت وام و ساخت جدول اقساط. وام هرگز درآمد نیست. تاریخ سررسید همه اقساط باید مشخص باشد؛ اگر کاربر تاریخ‌ها را نگفته، قبل از فراخوانی سؤال کن. سود یا کارمزد را هرگز حدس نزن.",
+  "description": "ثبت وام و ساخت جدول اقساط. وام هرگز درآمد نیست. تاریخ سررسید همه اقساط باید مشخص باشد؛ اگر کاربر تاریخ‌ها را نگفته، قبل از فراخوانی سؤال کن. اگر کاربر نرخ سود (مثلاً ۲۳ درصد) گفت، آن را در interest_information.annual_interest_rate بفرست تا برنامه سود و اقساط را دقیق محاسبه کند؛ سود را هرگز ذهنی حساب نکن.",
   "parameters": {
     "type": "object",
     "properties": {
@@ -45,9 +45,20 @@
       },
       "interest_information": {
         "type": "object",
-        "description": "اطلاعات سود یا کارمزد فقط در صورت اعلام صریح کاربر.",
+        "description": "اطلاعات سود یا کارمزد در صورت اعلام کاربر. می‌توانی یا annual_interest_rate (نرخ سود سالانه به درصد) یا total_interest_amount (مبلغ کل سود) را بدهی تا برنامه اقساط را قطعی محاسبه کند.",
         "properties": {
           "description": { "type": "string" },
+          "annual_interest_rate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "نرخ سود سالانه به درصد (مثلاً 23 برای ۲۳ درصد)."
+          },
+          "interest_method": {
+            "type": "string",
+            "enum": ["annuity", "iranian_old", "flat_annual", "flat_total"],
+            "description": "روش محاسبهٔ سود بانکی. پیش‌فرض annuity (اقساط مساوی بانکی / فرمول جدید بانک مرکزی)."
+          },
           "total_interest_amount": { "type": "number", "minimum": 0 },
           "amount_unit": { "type": "string", "enum": ["toman", "rial"] }
         },

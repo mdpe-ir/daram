@@ -1,0 +1,50 @@
+{
+  "name": "calculate",
+  "description": "انجام محاسبات ریاضی قطعی و دقیق (جمع، تفریق، ضرب، تقسیم، درصد، توان، رند کردن و توابع ریاضی). برای هر محاسبهٔ عددی به جای حساب کردن ذهنی از این ابزار استفاده کن.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "expression": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "عبارت ریاضی برای محاسبه، مثلاً «(10000000 * 23%) / 12» یا «round(2500000 / 3)». عملگرها: + - * / % ^ () و توابع round، floor، ceil، abs، sqrt، pow، min، max."
+      },
+      "expressions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 10,
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string",
+              "description": "برچسب اختیاری برای این محاسبه."
+            },
+            "expression": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "عبارت ریاضی."
+            }
+          },
+          "required": ["expression"],
+          "additionalProperties": false
+        },
+        "description": "فهرست چند عبارت ریاضی برای محاسبهٔ هم‌زمان در یک فراخوانی."
+      },
+      "amount_unit": {
+        "type": "string",
+        "enum": ["toman", "rial"],
+        "description": "اگر نتیجه یک مبلغ پولی است، واحد آن را مشخص کن تا قالب نمایشی فارسی هم برگردد."
+      },
+      "round_decimals": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10,
+        "description": "تعداد رقم اعشار اختیاری برای گرد کردن نتیجه."
+      }
+    },
+    "additionalProperties": false
+  }
+}
