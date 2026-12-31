@@ -147,45 +147,43 @@ The script runs `apksigner` automatically when it is available in
 For Play Store distribution, enroll in **Play App Signing** and upload the AAB.
 Keep the upload key and its password safe; Google holds the app-signing key.
 
-## CI example (GitHub Actions)
+## GitHub Actions
 
-Store the keystore as base64 and the passwords/alias as repository secrets. Never
-put them in the workflow file.
+[Android split release](../.github/workflows/android-release.yml) runs only on
+pushes to `main`. The numeric build suffix must increase and the version name
+must not decrease. The tag includes both (`v1.9.0+18`). A push with several
+commits produces at most one release, targeting the final commit of that push.
+Write Persian release notes under the exact `## [1.9.0+18]` heading in
+[CHANGELOG.md](../CHANGELOG.md). If absent, the workflow uses Git commit subjects.
 
-```yaml
-- uses: actions/checkout@v4
-- uses: actions/setup-java@v4
-  with:
-    distribution: temurin
-    java-version: '21'
-- uses: subosito/flutter-action@v2
-  with:
-    flutter-version: '3.47.7'
-    channel: stable
-- name: Build signed AAB
-  env:
-    KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-    STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-    KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-    KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-  run: |
-    echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/daram-release.jks"
-    {
-      printf 'storePassword=%s\n' "$STORE_PASSWORD"
-      printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-      printf 'keyAlias=%s\n' "$KEY_ALIAS"
-      printf 'storeFile=%s\n' "$RUNNER_TEMP/daram-release.jks"
-    } > android/key.properties
-    chmod 600 android/key.properties
-    ./scripts/release.sh --android aab --non-interactive
-- uses: actions/upload-artifact@v4
-  with:
-    name: daram-android-aab
-    path: dist/*.aab
-```
+The `android-release` GitHub environment allows deployments from **main only**.
+Store four environment secrets under Settings → Environments → android-release:
 
-`--non-interactive` requires a valid `android/key.properties` and an existing
-keystore; it never prompts.
+| Secret | Source |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the binary keystore referenced by `storeFile` |
+| `ANDROID_STORE_PASSWORD` | `storePassword` |
+| `ANDROID_KEY_ALIAS` | `keyAlias` |
+| `ANDROID_KEY_PASSWORD` | `keyPassword` |
+
+Use the existing local key and keep an independent, secure backup. For example,
+pipe `base64 -w0 /path/to/existing.jks` into
+`gh secret set ANDROID_KEYSTORE_BASE64 --env android-release`. Enter other
+secrets through the CLI's hidden prompt. Keep signing files out of Git and logs.
+Restrict who can modify workflows on `main`: those changes can access the secrets.
+
+The test/build job has no release secrets. Intermediate APKs use a disposable
+signature and are **not for distribution**. The publish job runs on a separate
+runner without checking out the project. It signs all three APKs with `apksigner`
+and verifies the app ID, version name, ABI-specific build code, ABI and signing
+certificate before publishing. The pinned certificate SHA-256 is
+`f346c63ba5dc859e798396cc819dde249e3ce0349504889ec0b58bd4dc615b44`.
+
+Download only from [GitHub Releases](https://github.com/mdpe-ir/daram/releases).
+After downloading all three APKs and `SHA256SUMS`, run `sha256sum -c SHA256SUMS`.
+If CI fails before publishing, correct the environment configuration and rerun
+the failed jobs. Check for a draft release or existing tag first. Never replace a
+published version; increase the build number for corrected binaries.
 
 ## Web production
 

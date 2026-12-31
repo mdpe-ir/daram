@@ -10,7 +10,23 @@
 An AI-first, Persian-first, local-first personal finance assistant for Iranian users.
 Built with Flutter · Drift/SQLite · Riverpod · your own AI provider.
 
+[Android releases](https://github.com/mdpe-ir/daram/releases) · [تغییرات نسخه‌ها](CHANGELOG.md) · [Release workflow](.github/workflows/android-release.yml)
+
 </div>
+
+## نصب دارام روی اندروید
+
+در [صفحهٔ انتشارها](https://github.com/mdpe-ir/daram/releases) بخش **Assets** را باز کن و فقط یک APK متناسب با دستگاهت بگیر:
+
+| دستگاه | نام فایل |
+|---|---|
+| بیشتر گوشی‌ها و تبلت‌های اندرویدی | `*-arm64-v8a.apk` |
+| گوشی‌های قدیمی با سیستم‌عامل ۳۲ بیتی | `*-armeabi-v7a.apk` |
+| شبیه‌سازهای اندروید روی پردازنده‌های اینتل و AMD | `*-x86_64.apk` |
+
+برای به‌روزرسانی، نسخهٔ جدید همان معماری را روی نسخهٔ قبلی نصب کن. فایل‌های انتشار با کلید اصلی دارام امضا می‌شوند. برای بررسی صحت دانلود، مقدار SHA-256 فایل را با `SHA256SUMS` همان انتشار مقایسه کن.
+
+**در نسخهٔ ۱٫۹ چه چیزی تغییر کرد؟** روی یک برداشت در چت پاسخ بده و بپرس «این خرید برای چی بود؟» یا «پیشنهاد خودکار» را بزن. با اجازهٔ تو، دارام پیامک‌های مالی همهٔ سرشماره‌ها را روی گوشی جست‌وجو می‌کند. نام پذیرنده در پیامک رمز پویا می‌تواند به شناسایی فروشگاه کمک کند، اما به‌تنهایی نشانهٔ موفقیت پرداخت نیست.
 
 ---
 
@@ -43,12 +59,13 @@ The model never writes to the database. It proposes a **structured financial dra
 | ![Web chat, light](docs/screenshots/web-chat-light.png) | ![Web dashboard, desktop](docs/screenshots/web-desktop-light.png) |
 | **Web — chat** — the same app running in Chrome, with local WASM storage. | **Web — desktop** — wide windows use a centered 600 px frame. |
 
-## 2. Phase 1 scope (what works today)
+## 2. Features
 
 - **Chat-first experience** — multiple conversations, history, search, rename, delete, Markdown, RTL, streaming, typing indicator, stop/retry/regenerate, copy, long-press reply with quoted context.
 - **Conversation memory** — every turn is re-grounded with the open drafts, recent operations, newest transactions, assets, obligations and (when replying) the quoted message, so follow-ups like «همون رو عوض کن» do not lose context or re-ask known details.
 - **AI provider of your choice** — OpenAI-compatible endpoints, native Anthropic, native Gemini, strict JSON fallback for models without tool calling. API key stored in `flutter_secure_storage`.
-- **Structured tools** — 23 JSON-Schema tools: creating records (`add_account`, `add_transaction`, `add_transfer`, `add_loan`, `mark_installment_paid`), reading (`query_transactions`, `query_records`, `get_financial_overview`, `generate_report`), full editing (`manage_account`, `manage_transaction`, `manage_transfer`, `manage_loan`, `manage_asset`, `manage_obligation`), draft control (`update_pending_draft`, `cancel_pending_draft`), categories, SMS review and display settings (`update_settings`).
+- **Structured tools** — 27 JSON schemas cover financial records, reports, draft management, settings, market rates, SMS review and search. `calculate` and `calculate_loan` handle arithmetic and repayment schedules locally.
+- **SMS search on Android** — chat and automatic suggestions can query the inbox by amount, date range, sender or merchant keywords. `search_sms` returns up to ten recent financial matches per query. The assistant can refine a search up to three times per turn.
 - **Financial safety workflow** — pending drafts, per-field editing, individual or batch confirmation, idempotent operation ids, undo; edit/archive/delete drafts always require explicit approval.
 - **Financial overview and roadmap** — the assistant computes net worth, cash flow, savings rate, emergency-fund coverage, debt ratio, a 0–100 health score and a prioritized roadmap from the local database, and renders them as a rich chat card.
 - **Persian understanding** — Persian/Arabic/English digits, colloquial amounts («۲۵۰ هزار», «یک و نیم میلیون», «سه میلیون»), Jalali and relative dates, transfer detection, multi-activity messages, loans and installments.
@@ -66,8 +83,8 @@ The model never writes to the database. It proposes a **structured financial dra
 
 | Tool | Version used and verified |
 |---|---|
-| Flutter | **3.47.7** (stable) |
-| Dart | **3.13.5** |
+| Flutter | **3.50.4** (stable) |
+| Dart | **3.14.4** |
 | Android SDK | compileSdk/targetSdk from Flutter; minSdk **24** |
 | Java (Android build) | **JDK 21** |
 | Linux desktop | CMake, Ninja, Clang, GTK 3, libsecret (details in the platforms doc) |
@@ -136,7 +153,7 @@ Notes:
 
 1. **Local-only financial data.** SQLite on the device. No account, no registration, no cloud sync, no analytics SDK.
 2. **AI is optional.** Without a configured provider you can still use every local feature: accounts, transactions, transfers, loans, reports, exports and backups.
-3. **Optional SMS access on Android.** DARAM reads the inbox on-device after permission. The optional SMS AI switch sends masked financial templates from linked senders and relevant receipt context to the configured provider. OTPs and raw inbox messages stay on the device. When you ask the assistant to review SMS suggestions, only the parsed fields (amount, type, account, category, date, description and sender) are sent for that conversation — never the raw SMS body.
+3. **Optional SMS access on Android.** Linked senders determine which bank messages generate suggestions. With SMS permission, the assistant can also search financial messages across all senders on-device. The selected AI provider may receive timestamps, service sender IDs, masked excerpts, merchant names and parsed transaction fields (including amounts). Payment OTP messages contribute only merchant context, without the code. Review matches before confirming a purchase.
 4. **Explicit consent before writes.** A draft is never a record. Confirmation is always a separate, user-initiated action.
 5. **Auditability.** Every committed operation is recorded in `financial_operations`; safe operations can be reversed.
 
@@ -225,7 +242,7 @@ Transfers write both legs and (optionally) a separate expense record for the fee
 - The AI receives today's Gregorian date, Jalali date, weekday, time and offset on every request.
 - Persian relative dates are parsed deterministically (`PersianDateParser`) and missing years are flagged on the draft, not silently guessed.
 
-## 7. Database schema (v6)
+## 7. Database schema (v8)
 
 | Table | Purpose | Key columns |
 |---|---|---|
@@ -241,7 +258,7 @@ Transfers write both legs and (optionally) a separate expense record for the fee
 | `pending_actions` | financial drafts | `action_type`, `payload_json`, `status`, `operation_id` (unique) |
 | `financial_operations` | audit + undo journal | `kind`, `entity_id`, `payload_json`, `status`, `undone_at` |
 
-Foreign keys are enabled (`PRAGMA foreign_keys = ON`), indexes cover dates, accounts, categories, sessions and ledger lookups. `schemaVersion` is 6; every schema change ships with a numbered migration in `AppDatabase.migration`.
+The database also tracks asset holdings, obligations and payments, SMS sender links, suggestions, patterns and dismissals. Foreign keys are enabled (`PRAGMA foreign_keys = ON`). Schema changes ship with numbered migrations in `AppDatabase.migration`.
 
 ## 8. Market data (DARAM's own price system)
 
@@ -269,7 +286,7 @@ Live fiat, gold, gold-coin, silver and crypto prices come from DARAM's own multi
 - **Gemini:** `streamGenerateContent?alt=sse`, function declarations, OpenAPI-style schema conversion.
 - **JSON fallback:** one valid JSON envelope per response, parsed defensively, one corrective retry, never executed when malformed.
 - **Tool loop:** up to four model↔tool rounds per user turn, so the assistant can ask a question after a validation error or chain a query into a draft.
-- **Prompts:** `assets/ai/system_prompt_fa.md` + five few-shot files + 23 tool schemas. Dynamic context (accounts, categories, loans, assets, obligations, open drafts, recent operations/transactions, quoted reply) is injected per request.
+- **Prompts:** `assets/ai/system_prompt_fa.md`, five few-shot files and the schemas in `assets/ai/tools/`. Dynamic context includes accounts, categories, loans, assets, obligations, open drafts, recent transactions and quoted replies.
 - **Nothing is fabricated:** if a read tool is needed, it is executed against the local DB; the model only interprets the returned numbers.
 
 ## 10. Design system
@@ -319,15 +336,26 @@ Coverage highlights:
 - Widget: splash/onboarding/chat, draft confirmation writes to Drift, dashboard/records/settings rendering, dark mode, RTL.
 - Integration: three activities in one message → three cards → **تأیید همه** → three records with correct balances.
 
-**No real API key is required** for any test, and the market tests never touch the network (captured fixtures + injected fake providers). The current suite is **228 tests** across the unit, widget and integration suites, including the 66-entry/55-mark bank catalog, the searchable bank picker, the multi-source market layer and the full AI tool/draft/confirmation flow.
+**No real API key is required.** The suite covers the bank catalog, market data, SMS redaction, multi-round searches, drafts and confirmations using fixtures and fake providers. Run `python3 -B scripts/test_android_release.py` to test release decisions and changelog selection.
 
 ## 13. Builds
+
+### Automatic Android releases
+
+On each push to `main`, [Android split release](.github/workflows/android-release.yml) compares `pubspec.yaml` before and after the entire push. To prepare a release:
+
+1. Increase the build number, for example `1.9.0+18` → `1.9.1+19`. Keep the version name equal or higher. Update the fallback in `lib/core/constants/app_info.dart` too.
+2. Add `## [1.9.1+19]` at the top of [CHANGELOG.md](CHANGELOG.md) with user-facing Persian notes. Without a matching section, the release lists commit subjects since the previous version change.
+3. Push to `main`. After tests, the workflow builds three release APKs, signs them in a separate job, checks their certificates and publishes `v1.9.1+19` with `SHA256SUMS`. Existing tags are skipped.
+
+See [release signing and CI](docs/RELEASING.md#github-actions) for the environment and recovery steps.
 
 ### Release scripts (Android signing, web and Linux)
 
 ```bash
 ./scripts/release.sh          # interactive menu
 ./scripts/build-android.sh    # signed Android APK
+./scripts/build-android.sh split  # signed APK per CPU architecture
 ./scripts/build-web.sh        # production web zip
 ./scripts/build-linux.sh      # production Linux tar.gz
 ```
