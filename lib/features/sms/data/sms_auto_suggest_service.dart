@@ -34,7 +34,9 @@ class SmsAutoSuggestService {
       '(context_template)، پیامک‌های هم‌زمان و هم‌مبلغ از سایر سرشماره‌ها '
       '(related_messages) و سابقهٔ پیشنهادهای تأیید‌شده، نوع تراکنش را income '
       '(واریز انجام‌شده) یا expense (برداشت انجام‌شده) تعیین کن. اگر current '
-      'داده شد جز با شواهد روشن آن را عوض نکن. اگر در related_messages نام '
+      'داده شد نوع را فقط با شواهد روشن عوض کن. دستهٔ خالی یا «سایر» را '
+      'انتخاب کاربر فرض نکن. اختلاف زمانی offsetSeconds را در نظر بگیر؛ '
+      'مبلغ یکسان به‌تنهایی دلیل قطعی نیست. اگر در related_messages نام '
       'فروشگاه، سرویس یا موضوع خرید/پرداخت مشخص است از آن برای انتخاب دقیق '
       'categoryId و description استفاده کن. categoryId را فقط از کلیدهای مجاز '
       'همان نوع انتخاب کن؛ نوع دسته باید با type یکی باشد. description فقط '
@@ -68,7 +70,11 @@ class SmsAutoSuggestService {
                     jsonEncode({
                       'current': {
                         'type': currentType.name,
-                        'categoryId': currentCategoryId,
+                        'categoryId':
+                            currentCategoryId == 'cat_other_expense' ||
+                                currentCategoryId == 'cat_other_income'
+                            ? null
+                            : currentCategoryId,
                         'description': currentDescription,
                       },
                       'template': template,

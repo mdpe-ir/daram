@@ -10,6 +10,7 @@ class MatchedNearbySms {
     required this.sender,
     required this.template,
     required this.offsetSeconds,
+    this.referenceMatched = false,
   });
 
   final String id;
@@ -23,11 +24,13 @@ class MatchedNearbySms {
 
   /// Signed offset in seconds relative to the bank SMS (`receivedAt`).
   final int offsetSeconds;
+  final bool referenceMatched;
 
   Map<String, Object?> toJson() => {
     if (sender != null) 'sender': sender,
     'template': template,
     'offsetSeconds': offsetSeconds,
+    if (referenceMatched) 'referenceMatched': true,
   };
 }
 
@@ -37,7 +40,11 @@ class MatchedNearbySms {
 class SmsNearbyMatcher {
   const SmsNearbyMatcher._();
 
-  static const defaultWindow = Duration(minutes: 3);
+  static const defaultWindow = Duration(hours: 1);
+  static final _reference = RegExp(
+    r'(?:پیگیری|رهگیری|مرجع|rrn)\s*[:#-]?\s*(\d{6,20})\b',
+    caseSensitive: false,
+  );
   static const defaultMaxMatches = 5;
   static const maxTemplateLength = 500;
 
@@ -46,10 +53,7 @@ class SmsNearbyMatcher {
     r'^(?:[ \t]*(هزار|میلیون))?[ \t]*(تومان|تومن|ریال|﷼|irr|rial|toman)?',
     caseSensitive: false,
   );
-  static final _balance = RegExp(
-    r'موجودی|مانده|balance',
-    caseSensitive: false,
-  );
+  static final _balance = RegExp(r'موجودی|مانده|balance', caseSensitive: false);
   static final _nonAmountBefore = RegExp(
     r'(?:شناسه|مرجع|پیگیری|'
     r'شماره\s*(?:کارت|حساب|پیگیری|سفارش|تراکنش|تلفن|تماس|موبایل)|'
@@ -67,40 +71,83 @@ class SmsNearbyMatcher {
     Duration window = defaultWindow,
     int maxMatches = defaultMaxMatches,
   }) async {
-    if (amountRial.isZero || maxMatches <= 0) return const [];
-    final targetRial = amountRial.abs.value;
-    final from = receivedAt.subtract(window);
-    final to = receivedAt.add(window);
-    final matches = <MatchedNearbySms>[];
+    final result = await findBatch(
+      inbox: inbox,
+      targets: {targetId: (date: receivedAt, amount: amountRial)},
+      window: window,
+      maxMatches: maxMatches,
+    );
+    return result[targetId] ?? const [];
+  }
 
-    await for (final message in inbox.readRange(from, to)) {
-      if (message.id == targetId) continue;
-      final diff = message.date.difference(receivedAt);
-      if (diff.abs() > window) continue;
-      final shape = SmsShape(message);
-      if (shape.isAuthentication || shape.isFailed) continue;
-      if (!containsMatchingAmount(shape.text, targetRial)) continue;
-      final masked = truncateTemplate(shape.template);
-      if (masked == null) continue;
-      matches.add(
-        MatchedNearbySms(
-          id: message.id,
-          sender: sanitizeSender(message.sender),
-          template: masked,
-          offsetSeconds: diff.inSeconds,
-        ),
-      );
+  /// Search all senders once per batch. Outside the proximity window require
+  /// a shared transaction reference as well as the amount.
+  static Future<Map<String, List<MatchedNearbySms>>> findBatch({
+    required SmsInbox inbox,
+    required Map<String, ({DateTime date, Rial amount})> targets,
+    Duration window = defaultWindow,
+    int maxMatches = defaultMaxMatches,
+  }) async {
+    if (targets.isEmpty || maxMatches <= 0) return {};
+    final result = <String, List<MatchedNearbySms>>{};
+    final refs = <String, String>{};
+    var from = targets.values.first.date;
+    var to = from;
+    for (final entry in targets.entries) {
+      final date = entry.value.date;
+      if (date.isBefore(from)) from = date;
+      if (date.isAfter(to)) to = date;
+      final body = await inbox.message(entry.key);
+      if (body == null) continue;
+      final text = SmsShape(
+        InboxSms(id: entry.key, sender: '', body: body, date: date),
+      ).text;
+      final ref = _reference.firstMatch(text)?.group(1);
+      if (ref != null) refs[entry.key] = ref;
     }
-
-    matches.sort((a, b) {
-      final byDistance = a.offsetSeconds.abs().compareTo(b.offsetSeconds.abs());
-      if (byDistance != 0) return byDistance;
-      return a.id.compareTo(b.id);
-    });
-    if (matches.length > maxMatches) {
-      return matches.sublist(0, maxMatches);
+    final messages = refs.isEmpty
+        ? inbox.readRange(from.subtract(window), to.add(window))
+        : inbox.readSince(DateTime.fromMillisecondsSinceEpoch(0));
+    await for (final message in messages) {
+      late final shape = SmsShape(message);
+      for (final entry in targets.entries) {
+        if (message.id == entry.key || entry.value.amount.isZero) continue;
+        final diff = message.date.difference(entry.value.date);
+        final ref = refs[entry.key];
+        if (diff.abs() > window && ref == null) continue;
+        if (shape.isAuthentication || shape.isFailed) continue;
+        final otherRef = _reference.firstMatch(shape.text)?.group(1);
+        if (ref != null && otherRef != null && ref != otherRef) continue;
+        if (diff.abs() > window && otherRef != ref) continue;
+        if (!containsMatchingAmount(shape.text, entry.value.amount.abs.value)) {
+          continue;
+        }
+        final masked = truncateTemplate(shape.template);
+        if (masked == null) continue;
+        final matches = result.putIfAbsent(entry.key, () => []);
+        matches.add(
+          MatchedNearbySms(
+            id: message.id,
+            sender: sanitizeSender(message.sender),
+            template: masked,
+            offsetSeconds: diff.inSeconds,
+            referenceMatched: ref != null && ref == otherRef,
+          ),
+        );
+        matches.sort((a, b) {
+          if (a.referenceMatched != b.referenceMatched) {
+            return a.referenceMatched ? -1 : 1;
+          }
+          final byDistance = a.offsetSeconds.abs().compareTo(
+            b.offsetSeconds.abs(),
+          );
+          if (byDistance != 0) return byDistance;
+          return a.id.compareTo(b.id);
+        });
+        if (matches.length > maxMatches) matches.removeLast();
+      }
     }
-    return matches;
+    return result;
   }
 
   /// Returns true when [cleanedText] (already normalized via [SmsShape]) has at

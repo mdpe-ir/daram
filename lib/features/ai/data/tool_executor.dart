@@ -37,6 +37,8 @@ import '../domain/math_evaluator.dart';
 import '../../obligations/data/obligation_repository.dart';
 import '../../obligations/domain/obligation.dart';
 import '../../sms/data/sms_review_repository.dart';
+import '../../sms/data/sms_evidence.dart';
+import '../../sms/data/sms_inbox.dart';
 import '../../transactions/data/transaction_repository.dart';
 import '../../transactions/data/transfer_repository.dart';
 import '../../transactions/domain/transaction_record.dart';
@@ -139,6 +141,7 @@ class ToolExecutor {
     required LoanRepository loans,
     required AnalyticsRepository analytics,
     required SmsReviewRepository sms,
+    SmsInbox? smsInbox,
     required ChatRepository chat,
     required AssetRepository assets,
     required ObligationRepository obligations,
@@ -153,6 +156,7 @@ class ToolExecutor {
        _loans = loans,
        _analytics = analytics,
        _sms = sms,
+       _smsInbox = smsInbox ?? SmsInbox(),
        _chat = chat,
        _assets = assets,
        _obligations = obligations,
@@ -168,6 +172,7 @@ class ToolExecutor {
   final LoanRepository _loans;
   final AnalyticsRepository _analytics;
   final SmsReviewRepository _sms;
+  final SmsInbox _smsInbox;
   final ChatRepository _chat;
   final AssetRepository _assets;
   final ObligationRepository _obligations;
@@ -708,7 +713,8 @@ class ToolExecutor {
     }
 
     final displayFormatter = MoneyFormatter(unit: defaultCurrency);
-    final calculatedBase = expectedInstallment ??
+    final calculatedBase =
+        expectedInstallment ??
         LoanCalculator.baseInstallment(
           principal: principal,
           interest: interest,
@@ -1444,7 +1450,8 @@ class ToolExecutor {
             if (item.isAsset) ...{
               'assetKind': item.assetKind!.name,
               if (item.currencyCode != null) 'currencyCode': item.currencyCode,
-              if (item.quantity != null) 'quantityMicros': item.quantity!.micros,
+              if (item.quantity != null)
+                'quantityMicros': item.quantity!.micros,
             },
           },
         },
@@ -1683,7 +1690,8 @@ class ToolExecutor {
             .stored;
       }
 
-      final unitLabel = code ?? (assetKind == AssetKind.silver ? 'گرم نقره' : 'گرم طلا');
+      final unitLabel =
+          code ?? (assetKind == AssetKind.silver ? 'گرم نقره' : 'گرم طلا');
       final summary = action == 'create'
           ? 'ثبت ${isReceivable ? 'طلب' : 'بدهی'} ${quantity.decimal} $unitLabel از $counterparty'
           : 'ویرایش ${isReceivable ? 'طلب' : 'بدهی'} $counterparty';
@@ -1700,7 +1708,8 @@ class ToolExecutor {
             'currencyCode': ?code,
             'quantityMicros': quantity.micros,
             if (rate != null) 'rateRial': rate.value,
-            if (rateDate != null) 'rateDate': rateDate.toUtc().toIso8601String(),
+            if (rateDate != null)
+              'rateDate': rateDate.toUtc().toIso8601String(),
             if (rate != null) 'isMarketRate': isMarketRate,
             'dueDate': dueDate?.toIso(),
             'note': note,
@@ -2081,7 +2090,8 @@ class ToolExecutor {
     if (payload['installmentAmountRial'] != null)
       'installment_amount': payload['installmentAmountRial'],
     if (payload['accountId'] != null) 'account': payload['accountId'],
-    if (payload['interestRial'] != null || payload['annualInterestRate'] != null)
+    if (payload['interestRial'] != null ||
+        payload['annualInterestRate'] != null)
       'interest_information': {
         if (payload['annualInterestRate'] != null)
           'annual_interest_rate': payload['annualInterestRate'],
@@ -3165,6 +3175,7 @@ class ToolExecutor {
     final formatter = MoneyFormatter(unit: displayCurrency);
     final jalali = JalaliText(persianDigits: false);
     final shown = filtered.take(limit).toList();
+    final evidence = await smsEvidence(shown, _smsInbox);
 
     return ToolExecution(
       toolCallId: call.id,
@@ -3186,12 +3197,17 @@ class ToolExecutor {
         'display_currency': displayCurrency.name,
         'suggestions': [
           for (final row in shown)
-            _smsSuggestionJson(
-              row,
-              formatter: formatter,
-              accountIds: accountIds,
-              categoryIds: categoryIds,
-            ),
+            {
+              'template': row.template,
+              if (evidence.containsKey(row.id))
+                'related_messages': evidence[row.id],
+              ..._smsSuggestionJson(
+                row,
+                formatter: formatter,
+                accountIds: accountIds,
+                categoryIds: categoryIds,
+              ),
+            },
         ],
         'note': filtered.isEmpty
             ? (rows.isEmpty
@@ -3901,8 +3917,7 @@ class ToolExecutor {
           (AssetKind.crypto, 'BTC', 'BTC'),
           (AssetKind.crypto, 'USDT', 'USDT'),
         ] else
-          for (final raw in requestedSymbols)
-            ?_assetTargetForMarketAlias(raw),
+          for (final raw in requestedSymbols) ?_assetTargetForMarketAlias(raw),
       ];
       for (final (kind, code, canonical) in targets) {
         try {
@@ -4001,8 +4016,8 @@ class ToolExecutor {
       final converted = valueInRial / toResolved.rialPerUnit;
       final valueRialRounded = Rial(valueInRial.round());
 
-      final formattedOutput = toResolved.symbol == 'TOMAN' ||
-              toResolved.symbol == 'RIAL'
+      final formattedOutput =
+          toResolved.symbol == 'TOMAN' || toResolved.symbol == 'RIAL'
           ? MoneyFormatter(
               unit: toResolved.symbol == 'TOMAN'
                   ? CurrencyUnit.toman
@@ -4043,8 +4058,7 @@ class ToolExecutor {
         'quotes': resolvedQuotes,
         if (missingSymbols.isNotEmpty) 'missing_symbols': missingSymbols,
         'conversion': ?conversion,
-        'note':
-            'نرخ‌ها مستقیماً از منابع زنده بازار دریافت شده و تبدیل توسط برنامه محاسبه شده است. دقیقاً همین اعداد و نرخ‌ها را نقل کن.',
+        'note': 'نرخ‌ها مستقیماً از منابع زنده بازار دریافت شده و تبدیل توسط برنامه محاسبه شده است. دقیقاً همین اعداد و نرخ‌ها را نقل کن.',
       }),
       userMessage: 'نرخ‌های بازار دریافت شد.',
     );
@@ -4122,13 +4136,14 @@ class ToolExecutor {
     throw ValidationException('نرخ زنده برای «$raw» در بازار در دسترس نیست.');
   }
 
-  bool _matchesMarketCategory(String kind, String category) => switch (category) {
-    'fiat' => kind == 'fiat',
-    'crypto' => kind == 'crypto',
-    'gold' => kind == 'goldGram' || kind == 'goldCoin',
-    'silver' => kind == 'silver',
-    _ => true,
-  };
+  bool _matchesMarketCategory(String kind, String category) =>
+      switch (category) {
+        'fiat' => kind == 'fiat',
+        'crypto' => kind == 'crypto',
+        'gold' => kind == 'goldGram' || kind == 'goldCoin',
+        'silver' => kind == 'silver',
+        _ => true,
+      };
 
   (AssetKind, String?, String)? _assetTargetForMarketAlias(String raw) {
     final canonical = _resolveMarketSymbol(raw);
@@ -4301,7 +4316,9 @@ class ToolExecutor {
       final results = <Map<String, Object?>>[];
       for (final item in rawBatch) {
         if (item is! Map) {
-          throw const ValidationException('هر مورد در expressions باید آبجکت باشد.');
+          throw const ValidationException(
+            'هر مورد در expressions باید آبجکت باشد.',
+          );
         }
         final expr = _parser.requireString(
           item['expression'],
@@ -4457,9 +4474,10 @@ class ToolExecutor {
   double _parseRate(Object? raw) {
     if (raw is num) return raw.toDouble();
     if (raw is String) {
-      final cleaned = PersianDigits.toLatin(
-        raw,
-      ).replaceAll('%', '').replaceAll('٪', '').trim();
+      final cleaned = PersianDigits.toLatin(raw)
+          .replaceAll('%', '')
+          .replaceAll('٪', '')
+          .trim();
       final parsed = double.tryParse(cleaned);
       if (parsed != null) return parsed;
     }

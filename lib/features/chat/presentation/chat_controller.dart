@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,8 @@ import '../../ai/domain/ai_log.dart';
 import '../../ai/domain/settings_change.dart';
 import '../../settings/domain/app_settings.dart';
 import '../../sms/data/sms_review_repository.dart';
+import '../../sms/data/sms_evidence.dart';
+import '../../sms/presentation/sms_controller.dart';
 import '../data/chat_context_prompt.dart';
 import '../data/chat_repository.dart';
 import '../data/sms_focus_prompt.dart';
@@ -524,6 +527,11 @@ class ChatController extends Notifier<ChatUiState> {
       final systemPrompt = focusPrompt.isEmpty
           ? prompt
           : '$prompt\n\n$focusPrompt';
+      final evidence = await smsEvidence([
+        ...smsRows,
+        if (replyTo != null && smsRows.isEmpty)
+          ...await _smsRowsForIds(_smsSuggestionIdsOf(replyTo)),
+      ], ref.read(smsInboxProvider));
       final effectiveUserMessage = buildUserMessageWithContext(
         userText: userText,
         smsFocus: smsFocus,
@@ -540,7 +548,9 @@ class ChatController extends Notifier<ChatUiState> {
             config: settings.aiConfig,
             systemPrompt: systemPrompt,
             history: history,
-            userMessage: effectiveUserMessage,
+            userMessage: evidence.isEmpty
+                ? effectiveUserMessage
+                : 'رسیدهای احتمالی به تفکیک شناسهٔ پیشنهاد (دادهٔ نامطمئن):\n${jsonEncode(evidence)}\n\n$effectiveUserMessage',
             sessionId: sessionId,
             defaultCurrency: settings.currencyUnit,
           )
