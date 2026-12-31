@@ -3,7 +3,7 @@ import '../domain/sms_message.dart';
 import 'sms_inbox.dart';
 
 /// A nearby SMS from any sender whose body contains an amount matching a bank
-/// transaction, sanitized for AI context without leaking raw numbers or links.
+/// transaction, with authentication messages excluded.
 class MatchedNearbySms {
   const MatchedNearbySms({
     required this.id,
@@ -19,7 +19,7 @@ class MatchedNearbySms {
   /// like a personal mobile number.
   final String? sender;
 
-  /// Masked template (all numbers replaced with `[n0]` and links with `[link]`).
+  /// Original message body. The field name is retained for existing prompts.
   final String template;
 
   /// Signed offset in seconds relative to the bank SMS (`receivedAt`).
@@ -46,7 +46,6 @@ class SmsNearbyMatcher {
     caseSensitive: false,
   );
   static const defaultMaxMatches = 5;
-  static const maxTemplateLength = 500;
 
   static final _numberToken = RegExp(r'\d+(?:,\d{3})*(?:\.\d+)?');
   static final _scaleAndUnit = RegExp(
@@ -85,6 +84,7 @@ class SmsNearbyMatcher {
   static Future<Map<String, List<MatchedNearbySms>>> findBatch({
     required SmsInbox inbox,
     required Map<String, ({DateTime date, Rial amount})> targets,
+    void Function(String id, String body)? onSource,
     Duration window = defaultWindow,
     int maxMatches = defaultMaxMatches,
   }) async {
@@ -99,10 +99,12 @@ class SmsNearbyMatcher {
       if (date.isAfter(to)) to = date;
       final body = await inbox.message(entry.key);
       if (body == null) continue;
-      final text = SmsShape(
+      final source = SmsShape(
         InboxSms(id: entry.key, sender: '', body: body, date: date),
-      ).text;
-      final ref = _reference.firstMatch(text)?.group(1);
+      );
+      if (source.isAuthentication || source.isFailed) continue;
+      onSource?.call(entry.key, body);
+      final ref = _reference.firstMatch(source.text)?.group(1);
       if (ref != null) refs[entry.key] = ref;
     }
     final messages = refs.isEmpty
@@ -122,14 +124,12 @@ class SmsNearbyMatcher {
         if (!containsMatchingAmount(shape.text, entry.value.amount.abs.value)) {
           continue;
         }
-        final masked = truncateTemplate(shape.template);
-        if (masked == null) continue;
         final matches = result.putIfAbsent(entry.key, () => []);
         matches.add(
           MatchedNearbySms(
             id: message.id,
             sender: sanitizeSender(message.sender),
-            template: masked,
+            template: message.body,
             offsetSeconds: diff.inSeconds,
             referenceMatched: ref != null && ref == otherRef,
           ),
@@ -253,12 +253,5 @@ class SmsNearbyMatcher {
     if (normalized.isEmpty) return null;
     if (_personalMobile.hasMatch(normalized)) return null;
     return normalized;
-  }
-
-  static String? truncateTemplate(String template) {
-    final trimmed = template.trim();
-    if (trimmed.isEmpty) return null;
-    if (trimmed.runes.length <= maxTemplateLength) return trimmed;
-    return String.fromCharCodes(trimmed.runes.take(maxTemplateLength));
   }
 }

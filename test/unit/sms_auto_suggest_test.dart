@@ -138,10 +138,10 @@ Category _category(String id, String name, CategoryType type) => Category(
 void main() {
   group('SmsAutoSuggestService', () {
     for (final mode in AIToolMode.values) {
-      test('bounded SMS search in ${mode.name}', () async {
+      test('model finishes SMS search in ${mode.name}', () async {
         final inbox = SearchInbox();
         final provider = _FakeProvider(
-          searches: 2,
+          searches: 12,
           reply:
               '{"type":"expense","categoryId":"cat_food","description":"اسنپ"}',
         );
@@ -161,16 +161,14 @@ void main() {
               ),
             );
         expect((await run(provider)).categoryId, 'cat_food');
-        expect(inbox.reads, 3);
+        expect(inbox.reads, 13);
         expect(provider.tools, hasLength(mode == AIToolMode.json ? 0 : 1));
         final sent = provider.messages!.map((m) => m.content).join();
         expect(sent, contains('اسنپ فود'));
-        expect(sent, isNot(contains('123456')));
+        expect(sent, contains('https://example.com/123456'));
+        expect(sent, isNot(contains('765432')));
         expect(sent, isNot(contains('3500000')));
-        final looping = _FakeProvider(searches: 9);
-        await expectLater(run(looping), throwsA(isA<ValidationException>()));
-        expect(looping.rounds, 4);
-        expect(inbox.reads, 7);
+        expect(provider.rounds, 13);
       });
     }
     test(
@@ -628,7 +626,7 @@ void main() {
           amountRial: Rial(2500000),
         );
         expect(result.single.id, '123456');
-        expect(jsonEncode(result.single.toJson()), isNot(contains('123456')));
+        expect(result.single.toJson()['template'], contains('پیگیری: 123456'));
       },
     );
     test('finds delayed merchant receipts across senders', () async {
@@ -728,7 +726,7 @@ void main() {
       }
     });
 
-    test('scans all senders within ±3 minutes, excludes OTP/failed/self, masks numbers and personal senders', () async {
+    test('keeps complete nearby text, excludes OTP/failed/self and personal sender IDs', () async {
       final base = DateTime.utc(2026, 5, 1, 12, 0, 0);
       final inbox = _FakeRangeInbox([
         // The bank SMS itself (must be excluded)
@@ -738,7 +736,7 @@ void main() {
           body: 'بانک ملت\nبرداشت: 2,500,000 ریال',
           date: base,
         ),
-        // Matching merchant SMS 20s before (keep named sender, keep store line, mask numbers/links)
+        // Matching merchant SMS 20s before.
         InboxSms(
           id: 'snapp-1',
           sender: 'SNAPP',
@@ -795,19 +793,16 @@ void main() {
       // Closest first: personal-1 (+10s), sender masked
       expect(matches[0].sender, isNull);
       expect(matches[0].offsetSeconds, 10);
-      expect(matches[0].template, 'ممنون [n0] هزار تومن رسید');
+      expect(matches[0].template, 'ممنون ۲۵۰ هزار تومن رسید');
       expect(matches[0].toJson().containsKey('sender'), isFalse);
 
-      // Second: snapp-1 (-20s), service sender kept, store line kept, digits & link masked
+      // Second: snapp-1 (-20s), including digits and the link.
       expect(matches[1].sender, 'SNAPP');
       expect(matches[1].offsetSeconds, -20);
-      expect(matches[1].template, contains('اسنپ فود'));
-      expect(matches[1].template, contains('برگرلند'));
-      expect(matches[1].template, contains('[n0]'));
-      expect(matches[1].template, contains('[link]'));
-      expect(matches[1].template, isNot(contains('250')));
-      expect(matches[1].template, isNot(contains('۲۵۰')));
-      expect(matches[1].template, isNot(contains('snappfood.ir')));
+      expect(
+        matches[1].template,
+        'اسنپ‌فود\nسفارش از برگرلند به مبلغ ۲۵۰٬۰۰۰ تومان\nhttps://snappfood.ir/o/123',
+      );
     });
   });
 }

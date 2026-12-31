@@ -129,7 +129,7 @@ class SmsScanService {
       bankMessages.add(_Candidate(message, shape, key, local, account));
     }
 
-    final aiSamples = <String, (String, SmsRule?)>{};
+    final aiSamples = <String, (String, SmsRule?, String)>{};
     if (classifier != null) {
       // Unknown templates come first. Each model request has a bounded size.
       for (final unresolved in [true, false]) {
@@ -144,6 +144,7 @@ class SmsScanService {
           aiSamples[candidate.key] = (
             candidate.shape.template,
             candidate.localRule,
+            candidate.message.body,
           );
         }
       }
@@ -218,7 +219,7 @@ class SmsScanService {
           entry.key: entry.value.single,
     };
     final receiptKeys = <String, String>{};
-    final receiptSamples = <String, (String, SmsRule?)>{};
+    final receiptSamples = <String, (String, SmsRule?, String)>{};
     for (final entry in relatedById.entries) {
       final receipt = entry.value;
       final type = types[entry.key]!;
@@ -236,10 +237,11 @@ class SmsScanService {
           sample.length <= 420 &&
           !_hints.any((hint) => hint.$1.hasMatch(receipt.shape.semanticText))) {
         receiptSamples[enrichmentKey] = (
-          sample,
+          receipt.shape.template,
           SmsRule(
             type == TransactionType.income ? SmsKind.income : SmsKind.expense,
           ),
+          receipt.message.body,
         );
       }
     }

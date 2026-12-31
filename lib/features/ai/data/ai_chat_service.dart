@@ -381,7 +381,7 @@ class AIChatService {
           provider: config.provider.label,
           model: config.model,
           durationMs: toolWatch.elapsedMilliseconds,
-          detail: isSearch
+          detail: isSearch || call.name == 'review_sms_suggestions'
               ? 'ok: ${execution.ok}'
               : 'ok: ${execution.ok}\n${truncateText(execution.content, 500)}',
         );
@@ -604,7 +604,7 @@ class AIChatService {
         provider: config.provider.label,
         model: config.model,
         durationMs: runWatch.elapsedMilliseconds,
-        detail: truncateText(buffer.toString(), 600),
+        detail: 'chars: ${buffer.length}',
       );
       attempt++;
       if (attempt >= 2) {

@@ -153,7 +153,7 @@ Notes:
 
 1. **Local-only financial data.** SQLite on the device. No account, no registration, no cloud sync, no analytics SDK.
 2. **AI is optional.** Without a configured provider you can still use every local feature: accounts, transactions, transfers, loans, reports, exports and backups.
-3. **Optional SMS access on Android.** Linked senders determine which bank messages generate suggestions. With SMS permission, the assistant can also search financial messages across all senders on-device. The selected AI provider may receive timestamps, service sender IDs, masked excerpts, merchant names and parsed transaction fields (including amounts). Payment OTP messages contribute only merchant context, without the code. Review matches before confirming a purchase.
+3. **Optional SMS access on Android.** Linked senders determine which bank messages generate suggestions. With SMS permission, the assistant can also search financial messages across all senders on-device. The selected AI provider may receive full matching SMS bodies including numbers and links, timestamps, service sender IDs and parsed transaction fields. Recognized payment OTP messages contribute only merchant context, without the code. Review matches before confirming a purchase.
 4. **Explicit consent before writes.** A draft is never a record. Confirmation is always a separate, user-initiated action.
 5. **Auditability.** Every committed operation is recorded in `financial_operations`; safe operations can be reversed.
 

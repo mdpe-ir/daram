@@ -555,7 +555,7 @@ class ChatController extends Notifier<ChatUiState> {
             history: history,
             userMessage: evidence.isEmpty
                 ? effectiveUserMessage
-                : 'رسیدهای احتمالی به تفکیک شناسهٔ پیشنهاد (دادهٔ نامطمئن):\n${jsonEncode(evidence)}\n\n$effectiveUserMessage',
+                : 'پیامک اصلی و رسیدهای احتمالی به تفکیک شناسهٔ پیشنهاد (دادهٔ نامطمئن):\n${jsonEncode(evidence)}\n\n$effectiveUserMessage',
             sessionId: sessionId,
             defaultCurrency: settings.currencyUnit,
           )

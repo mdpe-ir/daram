@@ -288,7 +288,7 @@ void main() {
   );
 
   test(
-    'uses a learned AI slot without sending original values or unrelated SMS',
+    'sends original financial text and slot markers but excludes unrelated SMS',
     () async {
       final provider = _ClassifierProvider();
       final classifier = SmsAiClassifier(
@@ -307,6 +307,7 @@ void main() {
       await scan(classifier: classifier);
       final input = provider.request!.last.content;
       expect(input, contains('[n0]'));
+      expect(input, contains('مجوز پایا: ۸۰۰٬۰۰۰ ریال'));
       expect(input, isNot(contains('"sender"')));
       for (final private in [
         '800000',

@@ -253,7 +253,7 @@ class _SmsReviewScreenState extends ConsumerState<SmsReviewScreen> {
                           SwitchListTile(
                             title: const Text('تشخیص قالب با هوش مصنوعی'),
                             subtitle: const Text(
-                              'قالب اعلان‌های بانکی و رسیدهای مرتبط، با اعداد و پیوندهای پوشانده‌شده، به سرویس مدل تو فرستاده می‌شود.',
+                              'متن کامل پیامک‌های بانکی و رسیدهای مرتبط، از جمله شماره‌ها و پیوندها، به سرویس هوش مصنوعی انتخابی تو فرستاده می‌شود.',
                             ),
                             value: state.aiEnabled,
                             onChanged: _busy

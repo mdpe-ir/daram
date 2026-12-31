@@ -18,8 +18,7 @@ const _notConfigured =
 /// Asks the configured AI provider for a type/category/description suggestion
 /// for [row] and saves it on the suggestion's draft.
 ///
-/// Only masked templates and local summaries leave the device; the SMS body,
-/// amounts, accounts and card numbers are never sent to the model.
+/// Read original financial messages only while inbox access is available.
 Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
   final settings = ref.read(settingsControllerProvider).value;
   if (settings == null || !settings.isAIConfigured) {
@@ -48,7 +47,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
     });
   }
 
-  Future<String?> readMaskedTemplate(String sourceId) async {
+  Future<String?> readFinancialBody(String sourceId) async {
     try {
       final body = await inbox.message(sourceId);
       if (body == null) return null;
@@ -60,8 +59,8 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
           date: row.receivedAt,
         ),
       );
-      if (shape.isAuthentication) return null;
-      return SmsNearbyMatcher.truncateTemplate(shape.template);
+      if (shape.isAuthentication || shape.isFailed) return null;
+      return body;
     } on Object {
       return null;
     }
@@ -73,7 +72,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
   var relatedMessages = const <Map<String, Object?>>[];
   if (SmsInbox.supported &&
       await inbox.hasPermission().catchError((Object _) => false)) {
-    template = await readMaskedTemplate(row.id) ?? row.template;
+    template = await readFinancialBody(row.id) ?? row.template;
     var nearby = const <MatchedNearbySms>[];
     try {
       nearby = await SmsNearbyMatcher.findMatches(
@@ -89,7 +88,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
     final matchedIds = {for (final item in nearby) item.id};
     if (row.contextMessageId case final receipt?
         when !matchedIds.contains(receipt)) {
-      contextTemplate = await readMaskedTemplate(receipt);
+      contextTemplate = await readFinancialBody(receipt);
     }
   }
 

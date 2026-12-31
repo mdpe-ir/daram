@@ -20,7 +20,7 @@ class SearchInbox extends SmsInbox {
         'BANK',
         'رمز پویا: ۱۲3٤۵۶\nپذیرنده: اسنپ فود\nمبلغ: ۳۵۰٬۰۰۰ تومان\nکارت 6037999999999999',
       ),
-      ('LOGIN', 'کد ورود: 123456\nپرداخت ۳۵۰ هزار تومان'),
+      ('LOGIN', 'کد ورود: 765432\nپرداخت ۳۵۰ هزار تومان'),
       ('09123456789', 'سفارش اسنپ 350000 تومان https://example.com/123456'),
       ('OTHER', 'خرید کتاب 200 تومان'),
       (
@@ -68,12 +68,15 @@ void main() {
       expect(result['results'], hasLength(2));
       final json = jsonEncode(result);
       expect(json, contains('اسنپ فود'));
+      expect(
+        json,
+        contains('سفارش اسنپ 350000 تومان https://example.com/123456'),
+      );
       for (final value in [
-        '123456',
+        '765432',
         '۱۲3٤۵۶',
         '603799',
         '09123456789',
-        'example.com',
         'LOGIN',
         'رمز',
       ]) {

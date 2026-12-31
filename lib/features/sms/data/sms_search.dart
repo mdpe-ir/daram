@@ -2,7 +2,7 @@ import '../domain/sms_message.dart';
 import 'sms_inbox.dart';
 import 'sms_nearby_matcher.dart';
 
-/// Read-only financial search. Raw SMS and authentication text stay local.
+/// Read-only financial search. Authentication messages expose at most a merchant.
 class SmsSearch {
   const SmsSearch(this.inbox);
   final SmsInbox inbox;
@@ -83,7 +83,7 @@ class SmsSearch {
         final shape = SmsShape(sms);
         if (shape.isFailed || _login.hasMatch(shape.text)) continue;
         final auth = shape.isAuthentication || _secret.hasMatch(shape.text);
-        String? excerpt;
+        String excerpt;
         if (auth) {
           // Never search the OTP itself, even as an amount or keyword.
           final merchant = _merchant.firstMatch(shape.text)?.group(1)?.trim();
@@ -108,9 +108,9 @@ class SmsSearch {
               !SmsNearbyMatcher.containsMatchingAmount(shape.text, amount)) {
             continue;
           }
-          excerpt = SmsNearbyMatcher.truncateTemplate(shape.template);
+          excerpt = sms.body;
         }
-        if (excerpt == null || !_normalize(excerpt).contains(keywords)) {
+        if (!_normalize(excerpt).contains(keywords)) {
           continue;
         }
         hits.add((
