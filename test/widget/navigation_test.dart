@@ -278,6 +278,14 @@ void main() {
     }
 
     await openSetting('درباره دارام');
+    await tester.scrollUntilVisible(
+      find.text('حریم خصوصی'),
+      250,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ).last,
+    );
     expect(find.text('حریم خصوصی'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();

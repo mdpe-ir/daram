@@ -28,5 +28,11 @@ void main() {
 
     expect(find.text('DARAM · 1.2.3 (42)'), findsOneWidget);
     expect(find.text('نسخه ۱.۲.۳ · کد ساخت ۴۲'), findsOneWidget);
+    expect(find.textContaining('جدول اقساط'), findsOneWidget);
+    expect(find.textContaining('همهٔ سرشماره‌ها'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('خود رمز'), 250);
+    expect(find.textContaining('خود رمز'), findsOneWidget);
+    expect(find.textContaining('سرویس هوش مصنوعی'), findsWidgets);
+    expect(find.textContaining('فاز یک'), findsNothing);
   });
 }
