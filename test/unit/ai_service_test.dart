@@ -116,9 +116,116 @@ void main() {
     toolMode: mode,
   );
 
+  Future<List<ChatRunEvent>> runSearch(
+    _ScriptedProvider provider,
+    AIToolMode mode,
+  ) =>
+      AIChatService(
+            providers: _FakeRegistry(provider),
+            tools: tools,
+            executor: executor,
+          )
+          .run(
+            config: config(mode),
+            systemPrompt: 'test',
+            history: const [],
+            userMessage: 'این پنج مورد رو بررسی کن',
+            sessionId: 'session-1',
+            defaultCurrency: CurrencyUnit.toman,
+          )
+          .toList();
+
   for (final mode in AIToolMode.values) {
+    test(
+      'a promise to search after tool results is not a final answer in ${mode.name}',
+      () async {
+        final provider = _ScriptedProvider([
+          [
+            if (mode == AIToolMode.native)
+              const AIStreamToolCalls([
+                ToolCall(
+                  id: 's',
+                  name: 'search_sms',
+                  arguments: {'sender': 'BANK'},
+                ),
+              ])
+            else
+              const AIStreamText(
+                '{"message":"","actions":[{"tool":"search_sms","arguments":{"sender":"BANK"}}]}',
+              ),
+          ],
+          [
+            AIStreamText(
+              mode == AIToolMode.native
+                  ? 'با بازهٔ دقیق‌تر دوباره جست‌وجو می‌کنم.'
+                  : '{"message":"با بازهٔ دقیق‌تر دوباره جست‌وجو می‌کنم.","actions":[]}',
+            ),
+          ],
+          [
+            AIStreamText(
+              mode == AIToolMode.native
+                  ? 'فقط یک مورد پیدا شد.'
+                  : '{"message":"فقط یک مورد پیدا شد.","actions":[]}',
+            ),
+          ],
+        ]);
+        final events = await runSearch(provider, mode);
+        expect(
+          events.whereType<ChatRunCompleted>().single.text,
+          'فقط یک مورد پیدا شد.',
+        );
+        expect(inbox.reads, 1);
+      },
+    );
+    test(
+      'five successive SMS searches return all results before the final answer in ${mode.name}',
+      () async {
+        final provider = _ScriptedProvider([
+          for (var i = 1; i <= 5; i++)
+            [
+              if (mode == AIToolMode.native) ...[
+                const AIStreamText('جست‌وجو می‌کنم'),
+                AIStreamToolCalls([
+                  ToolCall(
+                    id: 'q$i',
+                    name: 'search_sms',
+                    arguments: {'sender': 'BANK$i'},
+                  ),
+                ]),
+              ] else
+                AIStreamText(
+                  '{"message":"","actions":[{"tool":"search_sms","arguments":{"sender":"BANK$i"}}]}',
+                ),
+            ],
+          [
+            AIStreamText(
+              mode == AIToolMode.native
+                  ? 'نتیجهٔ پنج مورد'
+                  : '{"message":"نتیجهٔ پنج مورد","actions":[]}',
+            ),
+          ],
+        ]);
+        final events = await runSearch(provider, mode);
+        expect(inbox.reads, 5);
+        expect(provider.calls, 6);
+        expect(
+          events.whereType<ChatRunCompleted>().single.text,
+          'نتیجهٔ پنج مورد',
+        );
+        expect(
+          events.whereType<ChatRunStatus>().where(
+            (e) => e.label.contains('جست‌وجوی پیامک'),
+          ),
+          hasLength(5),
+        );
+        expect(
+          provider.lastMessages!.where((m) => m.content.contains('"results"')),
+          hasLength(5),
+        );
+      },
+    );
     test('chat limits and feeds back SMS searches in ${mode.name}', () async {
-      final args = ['BANK', 'BANK', 'OTHER', 'LOGIN', 'FRIEND'];
+      final args = ['BANK', 'BANK', for (var i = 0; i < 12; i++) 'OTHER$i'];
       final provider = _ScriptedProvider([
         [
           if (mode == AIToolMode.native)
@@ -167,7 +274,7 @@ void main() {
                 defaultCurrency: CurrencyUnit.toman,
               )
               .toList();
-      expect(inbox.reads, 3);
+      expect(inbox.reads, 10);
       expect(
         provider.lastMessages!.map((m) => m.content).join(),
         contains('اسنپ فود'),
@@ -230,6 +337,55 @@ void main() {
       expect(provider.calls, 2);
       // Still only a draft: no financial rows exist yet.
       expect(await db.select(db.transactions).get(), isEmpty);
+    },
+  );
+
+  test(
+    'last tool round gets a final synthesis without executing more tools',
+    () async {
+      final provider = _ScriptedProvider([
+        for (var i = 0; i < 10; i++)
+          [
+            AIStreamToolCalls([
+              ToolCall(
+                id: '$i',
+                name: 'search_sms',
+                arguments: {'sender': 'S$i'},
+              ),
+            ]),
+          ],
+        [const AIStreamText('جمع‌بندی')],
+      ]);
+      final events = await runSearch(provider, AIToolMode.native);
+      expect(events.whereType<ChatRunCompleted>().single.text, 'جمع‌بندی');
+      expect(inbox.reads, 10);
+      expect(
+        provider.lastMessages!.where((m) => m.role == AIRole.tool),
+        hasLength(10),
+      );
+    },
+  );
+
+  test(
+    'empty reply after a tool retries synthesis without repeating the call',
+    () async {
+      final provider = _ScriptedProvider([
+        [
+          const AIStreamToolCalls([
+            ToolCall(
+              id: '1',
+              name: 'search_sms',
+              arguments: {'sender': 'BANK'},
+            ),
+          ]),
+        ],
+        [const AIStreamDone()],
+        [const AIStreamText('اسنپ')],
+      ]);
+      final events = await runSearch(provider, AIToolMode.native);
+      expect(events.whereType<ChatRunCompleted>().single.text, 'اسنپ');
+      expect(inbox.reads, 1);
+      expect(provider.calls, 3);
     },
   );
 
@@ -458,6 +614,24 @@ void main() {
     expect(completed.actions, hasLength(1));
     expect(completed.actions.single.payload['amountRial'], 2500000);
   });
+
+  test(
+    'JSON returns calculator results to the model before completing',
+    () async {
+      final provider = _ScriptedProvider([
+        [
+          const AIStreamText(
+            '{"message":"","actions":[{"tool":"calculate","arguments":{"expression":"12+13"}}]}',
+          ),
+        ],
+        [const AIStreamText('{"message":"جواب ۲۵ است","actions":[]}')],
+      ]);
+      final events = await runSearch(provider, AIToolMode.json);
+      expect(provider.calls, 2);
+      expect(provider.lastMessages!.last.content, contains('25'));
+      expect(events.whereType<ChatRunCompleted>().single.text, contains('۲۵'));
+    },
+  );
 
   test('JSON fallback retries once after malformed output', () async {
     final valid = jsonEncode({'message': 'آماده است.', 'actions': const []});

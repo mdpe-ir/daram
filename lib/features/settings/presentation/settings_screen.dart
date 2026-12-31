@@ -14,6 +14,7 @@ import '../../../core/formatting/bidi_text.dart';
 import '../../../core/money/currency.dart';
 import '../../settings/domain/app_settings.dart';
 import '../../sms/data/sms_inbox.dart';
+import 'project_links_card.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -238,6 +239,8 @@ class SettingsScreen extends ConsumerWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 18),
+            const ProjectLinksCard(),
             const SizedBox(height: 24),
             Center(
               child: Column(

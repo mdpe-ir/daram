@@ -10,6 +10,7 @@ import '../../../app/theme/daram_colors.dart';
 import '../../../core/constants/app_info.dart';
 import '../../../core/constants/app_version.dart';
 import '../../../core/formatting/persian_formatting.dart';
+import 'project_links_card.dart';
 
 class AboutScreen extends ConsumerWidget {
   const AboutScreen({super.key});
@@ -79,6 +80,8 @@ class AboutScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 22),
+          const ProjectLinksCard(),
+          const SizedBox(height: 14),
           DaramCard(
             padding: const EdgeInsets.all(16),
             child: Text(

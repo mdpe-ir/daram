@@ -38,6 +38,7 @@ class ChatUiState {
     this.streamingText = '',
     this.streamingThinking = '',
     this.streamingStatus,
+    this.toolSteps = const [],
     this.searchQuery = '',
     this.replyTo,
     this.error,
@@ -53,6 +54,7 @@ class ChatUiState {
   final String streamingText;
   final String streamingThinking;
   final String? streamingStatus;
+  final List<String> toolSteps;
   final String searchQuery;
 
   /// Message the user chose to reply to, shown above the composer.
@@ -103,6 +105,7 @@ class ChatUiState {
     String? streamingText,
     String? streamingThinking,
     String? streamingStatus,
+    List<String>? toolSteps,
     String? searchQuery,
     ChatMessage? replyTo,
     String? error,
@@ -123,6 +126,7 @@ class ChatUiState {
       loading: loading ?? this.loading,
       streaming: streaming ?? this.streaming,
       streamingText: streamingText ?? this.streamingText,
+      toolSteps: toolSteps ?? this.toolSteps,
       streamingThinking: streamingThinking ?? this.streamingThinking,
       streamingStatus: clearStreamingStatus
           ? null
@@ -452,6 +456,7 @@ class ChatController extends Notifier<ChatUiState> {
     _activeRunSessionId = sessionId;
     state = state.copyWith(
       streaming: true,
+      toolSteps: const [],
       streamingText: '',
       streamingThinking: '',
       clearStreamingStatus: true,
@@ -569,8 +574,22 @@ class ChatController extends Notifier<ChatUiState> {
                     streamingThinking: _thinkingBuffer.toString(),
                     clearStreamingStatus: true,
                   );
-                case ChatRunStatus(:final label):
-                  state = state.copyWith(streamingStatus: label);
+                case ChatRunStatus(:final label, :final resetText):
+                  if (resetText) _buffer.clear();
+                  state = state.copyWith(
+                    streamingStatus: label,
+                    streamingText: _buffer.toString(),
+                  );
+                case ChatRunToolResult(:final label, :final ok):
+                  _buffer.clear();
+                  state = state.copyWith(
+                    streamingText: '',
+                    toolSteps: [
+                      ...state.toolSteps,
+                      '$label: ${ok ? "انجام شد" : "ناموفق"}',
+                    ],
+                    streamingStatus: 'در انتظار پاسخ دستیار…',
+                  );
                 case ChatRunCompleted():
                   unawaited(_completeRun(event, sessionId));
                 case ChatRunFailed(:final message):
@@ -590,12 +609,8 @@ class ChatController extends Notifier<ChatUiState> {
             onDone: () {
               if (!_finishHandled && !_stopped) {
                 unawaited(
-                  _completeRun(
-                    ChatRunCompleted(
-                      text: _buffer.toString(),
-                      actions: const [],
-                      reports: const [],
-                    ),
+                  _failRun(
+                    'ارتباط پیش از دریافت پاسخ نهایی قطع شد.',
                     sessionId,
                   ),
                 );
@@ -657,6 +672,7 @@ class ChatController extends Notifier<ChatUiState> {
             : ChatMessageType.text,
         metadata: {
           if (thinking.isNotEmpty) 'thinking': thinking,
+          if (state.toolSteps.isNotEmpty) 'toolSteps': state.toolSteps,
           if (actions.isNotEmpty)
             'pendingActionIds': actions.map((action) => action.id).toList(),
           if (pendingActionSummaries.isNotEmpty)
@@ -709,7 +725,10 @@ class ChatController extends Notifier<ChatUiState> {
         role: ChatRole.assistant,
         content: message,
         type: ChatMessageType.error,
-        metadata: const {'retryable': true},
+        metadata: {
+          'retryable': true,
+          if (state.toolSteps.isNotEmpty) 'toolSteps': state.toolSteps,
+        },
       );
       state = state.copyWith(
         streaming: false,

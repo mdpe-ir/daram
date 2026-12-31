@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_key_store.dart';
 
@@ -84,6 +85,15 @@ void main() {
       ProviderScope(
         overrides: [
           databaseProvider.overrideWithValue(db),
+          packageInfoProvider.overrideWith(
+            (ref) async => PackageInfo(
+              appName: 'DARAM',
+              packageName: 'ir.daram.daram',
+              version: '2.3.4',
+              buildNumber: '55',
+              buildSignature: '',
+            ),
+          ),
           settingsRepositoryProvider.overrideWithValue(settings),
         ],
         child: const DaramApp(),
@@ -277,14 +287,28 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await openSetting('درباره دارام');
+    await tester.scrollUntilVisible(
+      find.text('کانال تلگرام'),
+      220,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .last,
+    );
+    expect(find.textContaining('Md Daily'), findsWidgets);
+    expect(find.textContaining('۲.۳.۴ (۵۵)'), findsOneWidget);
+    await openSetting('درباره دارام', delta: -220);
     await tester.scrollUntilVisible(
       find.text('حریم خصوصی'),
       250,
-      scrollable: find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      ).last,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .last,
     );
     expect(find.text('حریم خصوصی'), findsOneWidget);
     await tester.binding.handlePopRoute();

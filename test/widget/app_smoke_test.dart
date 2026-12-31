@@ -6,6 +6,7 @@ import 'package:daram/core/money/rial.dart';
 import 'package:daram/data/database/app_database.dart';
 import 'package:daram/features/accounts/data/account_repository.dart';
 import 'package:daram/features/ai/data/ai_chat_service.dart';
+import 'package:daram/features/ai/data/tool_executor.dart';
 import 'package:daram/features/ai/data/prompt_builder.dart';
 import 'package:daram/features/ai/domain/ai_models.dart';
 import 'package:daram/features/categories/data/category_repository.dart';
@@ -40,6 +41,9 @@ class _FakeChatService extends AIChatService {
   }) async* {
     for (final event in scripted) {
       yield event;
+      if (event is ChatRunStatus) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
     }
   }
 }
@@ -145,6 +149,17 @@ void main() {
       createdAt: DateTime.now().toUtc(),
     );
     fake.scripted.addAll([
+      const ChatRunText('بررسی می‌کنم'),
+      const ChatRunStatus('جست‌وجوی پیامک‌ها'),
+      ChatRunToolResult(
+        const ToolCall(id: 't1', name: 'search_sms', arguments: {}),
+        const ToolExecution(
+          toolCallId: 't1',
+          toolName: 'search_sms',
+          ok: true,
+          content: '{"results":["hidden"]}',
+        ),
+      ),
       const ChatRunText('پیش‌نویس هزینه ناهار آماده شد.'),
       ChatRunCompleted(
         text: 'پیش‌نویس هزینه ناهار آماده شد.',
@@ -166,9 +181,15 @@ void main() {
     );
     await tester.pump();
     await tester.tap(find.byIcon(LucideIcons.arrowUp));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('جست‌وجوی پیامک‌ها'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
 
     expect(find.text('پیش‌نویس مالی'), findsOneWidget);
+    expect(find.text('فعالیت ابزارها · ۱'), findsOneWidget);
+    expect(find.textContaining('hidden'), findsNothing);
     expect(find.text('تأیید و ثبت'), findsOneWidget);
 
     await tester.tap(find.text('تأیید و ثبت'));

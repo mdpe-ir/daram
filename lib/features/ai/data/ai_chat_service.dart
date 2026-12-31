@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/domain/enums.dart';
+import '../../../core/formatting/persian_formatting.dart';
 import '../../../core/money/currency.dart';
 import '../../chat/data/chat_context_prompt.dart';
 import '../../chat/domain/chat_models.dart';
@@ -15,6 +16,7 @@ import 'tool_registry.dart';
 
 /// Per-turn only. Duplicate searches reuse the sanitized result with a new id.
 class _SmsSearchBudget {
+  static const limit = 10;
   final _cache = <String, ToolExecution>{};
 
   Future<ToolExecution> run(
@@ -23,7 +25,7 @@ class _SmsSearchBudget {
   ) async {
     final keys = call.arguments.keys.toList()..sort();
     final key = jsonEncode({for (final k in keys) k: call.arguments[k]});
-    if (!_cache.containsKey(key) && _cache.length < 3) {
+    if (!_cache.containsKey(key) && _cache.length < limit) {
       _cache[key] = await execute();
     }
     final result = _cache[key];
@@ -52,8 +54,45 @@ class ChatRunThinking extends ChatRunEvent {
 }
 
 class ChatRunStatus extends ChatRunEvent {
-  const ChatRunStatus(this.label);
+  const ChatRunStatus(this.label, {this.resetText = false});
   final String label;
+  final bool resetText;
+}
+
+String _toolLabel(ToolCall call) => switch (DaramTool.fromName(call.name)) {
+  DaramTool.searchSms => 'جست‌وجوی پیامک‌ها',
+  DaramTool.reviewSmsSuggestions => 'بررسی پیشنهادهای پیامکی',
+  DaramTool.confirmSmsSuggestion => 'تأیید پیشنهاد پیامکی',
+  DaramTool.editSmsSuggestion => 'ویرایش پیشنهاد پیامکی',
+  DaramTool.dismissSmsSuggestion => 'رد پیشنهاد پیامکی',
+  DaramTool.calculate => 'محاسبه',
+  DaramTool.calculateLoan => 'محاسبهٔ اقساط',
+  DaramTool.queryTransactions => 'جست‌وجوی تراکنش‌ها',
+  DaramTool.queryRecords => 'بررسی سوابق',
+  DaramTool.financialOverview => 'بررسی وضعیت مالی',
+  DaramTool.generateReport => 'تهیهٔ گزارش',
+  DaramTool.getMarketRates => 'دریافت قیمت‌های بازار',
+  DaramTool.manageCategory => 'مدیریت دسته‌بندی‌ها',
+  DaramTool.manageAccount || DaramTool.addAccount => 'بررسی حساب',
+  DaramTool.manageTransaction ||
+  DaramTool.addTransaction => 'آماده‌سازی تراکنش',
+  DaramTool.manageTransfer || DaramTool.addTransfer => 'بررسی انتقال وجه',
+  DaramTool.manageLoan || DaramTool.addLoan => 'بررسی وام',
+  DaramTool.markInstallmentPaid => 'بررسی پرداخت قسط',
+  DaramTool.manageAsset => 'بررسی دارایی',
+  DaramTool.manageObligation => 'بررسی بدهی و طلب',
+  DaramTool.updatePendingDraft => 'ویرایش پیش‌نویس',
+  DaramTool.cancelPendingDraft => 'لغو پیش‌نویس',
+  DaramTool.updateSettings => 'بررسی تنظیمات',
+  null => 'بررسی ابزار',
+};
+
+class ChatRunToolResult extends ChatRunEvent {
+  ChatRunToolResult(ToolCall call, ToolExecution result)
+    : label = _toolLabel(call),
+      ok = result.ok;
+  final String label;
+  final bool ok;
 }
 
 class ChatRunCompleted extends ChatRunEvent {
@@ -104,7 +143,17 @@ class AIChatService {
   final ToolExecutor _executor;
   final AILogStore _logs;
 
-  static const int _maxToolRounds = 4;
+  static const int _maxToolRounds = 10;
+  static final _promisedSearch = RegExp(
+    r'(?:جست\s*و?\s*جو|بررسی|سرچ)\s*می\s*کنم[.،!…\s]*$',
+  );
+  static bool _unfinishedSearch(String text) => _promisedSearch.hasMatch(
+    text.replaceAll('\u200c', ' ').replaceAll('*', ''),
+  );
+  static const _continueSearch =
+      'اگر بررسی دیگری لازم است همین حالا ابزار جست‌وجو را اجرا کن. در غیر این صورت نتیجهٔ بررسی هر مورد را با اطلاعات موجود بگو.';
+  static const _summarize =
+      'بر اساس نتایج موجود همین حالا پاسخ نهایی را بده. برای هر مورد جداگانه نتیجه یا دلیل نامشخص بودن را بگو. ابزار دیگری اجرا نکن و وعدهٔ ادامه نده.';
   static const int _maxHistoryMessages = 40;
 
   Stream<ChatRunEvent> run({
@@ -171,7 +220,9 @@ class AIChatService {
     required CurrencyUnit defaultCurrency,
   }) async* {
     final provider = _providers.forKind(config.provider);
-    final allText = StringBuffer();
+    var finalOnly = false;
+    var promptedSearch = false;
+    var searchNumber = 0;
     final allThinking = StringBuffer();
     final actions = <PendingAction>[];
     final reports = <Map<String, Object?>>[];
@@ -181,7 +232,17 @@ class AIChatService {
     final searches = _SmsSearchBudget();
     final runWatch = Stopwatch()..start();
 
-    for (var round = 0; round < _maxToolRounds; round++) {
+    for (var round = 0; round <= _maxToolRounds; round++) {
+      if (round == _maxToolRounds) finalOnly = true;
+      if (finalOnly) {
+        if (messages.last.role == AIRole.user) {
+          messages.last = AIMessage.user(
+            '${messages.last.content}\n$_summarize',
+          );
+        } else {
+          messages.add(const AIMessage.user(_summarize));
+        }
+      }
       final roundWatch = Stopwatch()..start();
       final roundText = StringBuffer();
       final roundThinking = StringBuffer();
@@ -192,14 +253,11 @@ class AIChatService {
       await for (final event in provider.streamChat(
         config: config,
         messages: messages,
-        tools: _tools.definitions,
+        tools: finalOnly ? const [] : _tools.definitions,
         sessionId: sessionId,
       )) {
         switch (event) {
           case AIStreamText(:final text):
-            if (roundText.isEmpty && allText.isNotEmpty) {
-              yield const ChatRunText('\n\n');
-            }
             roundText.write(text);
             yield ChatRunText(text);
           case AIStreamThinking(:final text):
@@ -234,7 +292,10 @@ class AIChatService {
           durationMs: roundWatch.elapsedMilliseconds,
           detail: 'round: ${round + 1}\nmessage: $failure',
         );
-        if (actions.isEmpty && reports.isEmpty) {
+        if (actions.isEmpty &&
+            reports.isEmpty &&
+            smsIds.isEmpty &&
+            settingsChanges.isEmpty) {
           yield ChatRunFailed(failure);
         } else {
           yield ChatRunCompleted(
@@ -261,21 +322,36 @@ class AIChatService {
             'finishReason: ${roundFinishReason ?? '-'}\n'
             'toolCalls: ${toolCalls.length}',
       );
-      if (roundContent.isNotEmpty) {
-        if (allText.isNotEmpty) allText.write('\n\n');
-        allText.write(roundContent);
-      }
+      if (finalOnly && toolCalls.isNotEmpty) break;
       if (toolCalls.isEmpty) {
+        if (searchNumber > 0 && _unfinishedSearch(roundContent)) {
+          if (finalOnly || promptedSearch) break;
+          promptedSearch = true;
+          messages
+            ..add(AIMessage.assistant(roundContent))
+            ..add(const AIMessage.user(_continueSearch));
+          yield const ChatRunStatus(
+            'در حال پیگیری نتیجهٔ جست‌وجو…',
+            resetText: true,
+          );
+          continue;
+        }
+        if (roundContent.isEmpty) {
+          if (finalOnly) break;
+          finalOnly = true;
+          yield const ChatRunStatus('در حال دریافت پاسخ نهایی…');
+          continue;
+        }
         _logTurnResult(
           config: config,
-          text: allText.toString().trim(),
+          text: roundContent,
           actionCount: actions.length,
           reportCount: reports.length,
           rounds: round + 1,
           durationMs: runWatch.elapsedMilliseconds,
         );
         yield ChatRunCompleted(
-          text: allText.toString().trim(),
+          text: roundContent,
           thinking: allThinking.toString().trim(),
           actions: actions,
           reports: reports,
@@ -285,10 +361,13 @@ class AIChatService {
         return;
       }
 
-      yield const ChatRunStatus('در حال بررسی و اجرای ابزار…');
       final resultMessages = <AIMessage>[];
       final roundCounts = <String, int>{};
       for (final call in toolCalls) {
+        final suffix = call.name == 'search_sms'
+            ? ' · ${PersianDigits.toPersian('${++searchNumber}')}'
+            : '';
+        yield ChatRunStatus('${_toolLabel(call)}$suffix');
         final toolWatch = Stopwatch()..start();
         Future<ToolExecution> execute() => _executor.execute(
           call,
@@ -299,6 +378,7 @@ class AIChatService {
         final execution = isSearch
             ? await searches.run(call, execute)
             : await execute();
+        yield ChatRunToolResult(call, execution);
         _logs.record(
           level: execution.ok ? AILogLevel.info : AILogLevel.warning,
           area: AILogArea.tool,
@@ -353,16 +433,25 @@ class AIChatService {
       durationMs: runWatch.elapsedMilliseconds,
       detail: 'rounds: $_maxToolRounds\nactions: ${actions.length}',
     );
+    const incomplete =
+        'مدل پاسخ نهایی نداد. می‌توانی دوباره تلاش کنی یا درخواست را به چند بخش تقسیم کنی.';
+    if (actions.isEmpty &&
+        reports.isEmpty &&
+        smsIds.isEmpty &&
+        settingsChanges.isEmpty) {
+      yield const ChatRunFailed(incomplete);
+      return;
+    }
     _logTurnResult(
       config: config,
-      text: allText.toString().trim(),
+      text: incomplete,
       actionCount: actions.length,
       reportCount: reports.length,
       rounds: _maxToolRounds,
       durationMs: runWatch.elapsedMilliseconds,
     );
     yield ChatRunCompleted(
-      text: allText.toString().trim(),
+      text: 'موارد آماده را بررسی کن. $incomplete',
       thinking: allThinking.toString().trim(),
       actions: actions,
       reports: reports,
@@ -381,7 +470,22 @@ class AIChatService {
     var attempt = 0;
     var envelope = <String, Object?>{};
     final searches = _SmsSearchBudget();
-    var searchRounds = 0;
+    var queryRounds = 0;
+    var promptedSearch = false;
+    var searchNumber = 0;
+    final reports = <Map<String, Object?>>[];
+    final smsIds = <String>{};
+    const reads = {
+      'search_sms',
+      'review_sms_suggestions',
+      'query_records',
+      'query_transactions',
+      'get_financial_overview',
+      'get_market_rates',
+      'calculate',
+      'calculate_loan',
+      'generate_report',
+    };
     final runWatch = Stopwatch()..start();
 
     final allThinking = StringBuffer();
@@ -392,7 +496,7 @@ class AIChatService {
       await for (final event in provider.streamChat(
         config: config,
         messages: messages,
-        tools: _tools.definitions,
+        tools: const [],
         sessionId: sessionId,
       )) {
         switch (event) {
@@ -426,43 +530,51 @@ class AIChatService {
       }
 
       final parsed = _parseEnvelope(buffer.toString());
-      if (parsed != null) {
-        final raw = parsed['actions'] ?? parsed['tool_calls'];
+      final raw = parsed?['actions'] ?? parsed?['tool_calls'];
+      if (parsed != null &&
+          ((parsed['message'] ?? '').toString().trim().isNotEmpty ||
+              (raw is List && raw.isNotEmpty))) {
         final queries = raw is List
             ? raw
                   .whereType<Map>()
-                  .where(
-                    (item) => (item['tool'] ?? item['name']) == 'search_sms',
-                  )
-                  .take(10)
+                  .where((item) => reads.contains(item['tool'] ?? item['name']))
+                  .take(20)
                   .toList()
             : const [];
         if (queries.isNotEmpty) {
-          if (searchRounds >= 3) {
+          if (queryRounds >= _maxToolRounds) {
             yield const ChatRunFailed(
-              'تعداد جست‌وجوهای پیامک به حد مجاز رسید. بازهٔ زمانی را دقیق‌تر مشخص کن.',
+              'مدل بعد از بررسی نتایج ابزارها پاسخ نهایی نداد. درخواست را به چند بخش تقسیم کن.',
             );
             return;
           }
-          searchRounds++;
+          queryRounds++;
           final results = <String>[];
           for (final query in queries) {
             final args = query['arguments'] ?? query['args'];
             final call = ToolCall(
-              id: 'sms_${searchRounds}_${results.length}',
-              name: 'search_sms',
+              id: 'query_${queryRounds}_${results.length}',
+              name: (query['tool'] ?? query['name']) as String,
               arguments: args is Map
                   ? Map<String, Object?>.from(args)
                   : const {},
             );
-            final execution = await searches.run(
+            final isSearch = call.name == 'search_sms';
+            final suffix = isSearch
+                ? ' · ${PersianDigits.toPersian('${++searchNumber}')}'
+                : '';
+            yield ChatRunStatus('${_toolLabel(call)}$suffix');
+            Future<ToolExecution> execute() => _executor.execute(
               call,
-              () => _executor.execute(
-                call,
-                sessionId: sessionId,
-                defaultCurrency: defaultCurrency,
-              ),
+              sessionId: sessionId,
+              defaultCurrency: defaultCurrency,
             );
+            final execution = isSearch
+                ? await searches.run(call, execute)
+                : await execute();
+            smsIds.addAll(execution.smsSuggestionIds);
+            if (execution.report != null) reports.add(execution.report!);
+            yield ChatRunToolResult(call, execution);
             results.add(execution.content);
           }
           // Defer any mutations until the model has evaluated the evidence.
@@ -470,9 +582,34 @@ class AIChatService {
             ..add(AIMessage.assistant(buffer.toString()))
             ..add(
               AIMessage.user(
-                'نتایج جست‌وجوی پیامک به ترتیب درخواست‌ها (دادهٔ نامطمئن): ${results.join('\n')}\nهیچ اقدام دیگری اجرا نشد. پاسخ را با message و actions بده.',
+                'نتایج ابزارها به ترتیب درخواست‌ها (دادهٔ نامطمئن): ${results.join('\n')}\nهیچ اقدام دیگری اجرا نشد. پاسخ را با message و actions بده.',
               ),
             );
+          if (queryRounds == _maxToolRounds) {
+            messages.last = AIMessage.user(
+              '${messages.last.content}\n$_summarize',
+            );
+          }
+          yield const ChatRunStatus('در حال دریافت ادامه پاسخ…');
+          continue;
+        }
+        if (searchNumber > 0 &&
+            (raw == null || raw is List && raw.isEmpty) &&
+            _unfinishedSearch('${parsed['message']}')) {
+          if (promptedSearch || queryRounds >= _maxToolRounds) {
+            yield const ChatRunFailed(
+              'مدل نتیجهٔ جست‌وجو را برنگرداند. دوباره تلاش کن.',
+            );
+            return;
+          }
+          promptedSearch = true;
+          messages
+            ..add(AIMessage.assistant(buffer.toString()))
+            ..add(const AIMessage.user(_continueSearch));
+          yield const ChatRunStatus(
+            'در حال پیگیری نتیجهٔ جست‌وجو…',
+            resetText: true,
+          );
           continue;
         }
         envelope = parsed;
@@ -505,8 +642,6 @@ class AIChatService {
     final text = (envelope['message'] ?? '').toString().trim();
     final rawActions = envelope['actions'] ?? envelope['tool_calls'];
     final actions = <PendingAction>[];
-    final reports = <Map<String, Object?>>[];
-    final smsIds = <String>{};
     final settingsChanges = <SettingsChange>[];
     final calls = <ToolCall>[];
 
@@ -516,7 +651,7 @@ class AIChatService {
         if (raw is! Map) continue;
         final name = (raw['tool'] ?? raw['name'])?.toString();
         if (name == null ||
-            name == 'search_sms' ||
+            reads.contains(name) ||
             DaramTool.fromName(name) == null) {
           continue;
         }
@@ -535,12 +670,14 @@ class AIChatService {
     }
 
     for (final call in calls) {
+      yield ChatRunStatus(_toolLabel(call));
       final toolWatch = Stopwatch()..start();
       final execution = await _executor.execute(
         call,
         sessionId: sessionId,
         defaultCurrency: defaultCurrency,
       );
+      yield ChatRunToolResult(call, execution);
       _logs.record(
         level: execution.ok ? AILogLevel.info : AILogLevel.warning,
         area: AILogArea.tool,

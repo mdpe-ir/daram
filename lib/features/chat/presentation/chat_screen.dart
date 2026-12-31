@@ -125,7 +125,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final newText =
           next.streamingText.length != previous.streamingText.length ||
           next.streamingThinking.length != previous.streamingThinking.length;
-      if (newMessage || newText) {
+      if (newMessage ||
+          newText ||
+          next.streamingStatus != previous.streamingStatus) {
         _lastMessageCount = next.messages.length;
         _scheduleScroll(force: newMessage);
       }
@@ -259,6 +261,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             text: state.streamingText,
                             thinking: state.streamingThinking,
                             status: state.streamingStatus,
+                            steps: state.toolSteps,
                             onStop: () => ref
                                 .read(chatControllerProvider.notifier)
                                 .stop(),
@@ -814,6 +817,7 @@ class _AssistantBubble extends StatelessWidget {
     final smsIds = _smsIdsOf(message);
     final pending = actions.where((action) => action.isPending).toList();
     final rawThinking = message.metadata['thinking'];
+    final rawSteps = message.metadata['toolSteps'];
     final thinking = rawThinking is String ? rawThinking.trim() : '';
 
     return Padding(
@@ -833,6 +837,8 @@ class _AssistantBubble extends StatelessWidget {
               // the assistant turn hugs the avatar side of the thread.
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                if (rawSteps is List && rawSteps.isNotEmpty)
+                  _ToolSteps(rawSteps.whereType<String>().toList()),
                 if (thinking.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
@@ -1095,23 +1101,69 @@ class _InfoMessage extends StatelessWidget {
   }
 }
 
+class _ToolSteps extends StatelessWidget {
+  const _ToolSteps(this.steps);
+  final List<String> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.daram;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: colors.chatAssistant,
+        borderRadius: BorderRadius.circular(14),
+        child: ExpansionTile(
+          shape: const Border(),
+          leading: Icon(
+            LucideIcons.wrench,
+            size: 17,
+            color: colors.textSecondary,
+          ),
+          title: Text(
+            'فعالیت ابزارها · ${PersianDigits.toPersian('${steps.length}')}',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colors.textSecondary),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final step in steps)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  step,
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colors.textSecondary),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _StreamingMessage extends StatelessWidget {
   const _StreamingMessage({
     required this.text,
     required this.thinking,
     this.status,
+    required this.steps,
     required this.onStop,
   });
 
   final String text;
   final String thinking;
   final String? status;
+  final List<String> steps;
   final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.daram;
-    final isThinkingActive = thinking.isNotEmpty && text.isEmpty;
+    final isThinkingActive =
+        thinking.isNotEmpty && text.isEmpty && status == null;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Row(
@@ -1135,7 +1187,38 @@ class _StreamingMessage extends StatelessWidget {
                       initiallyExpanded: true,
                     ),
                   ),
-                if (text.isNotEmpty || thinking.isEmpty || status != null)
+                if (steps.isNotEmpty) _ToolSteps(steps),
+                if (status != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox.square(
+                            dimension: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Text(
+                              status!,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(color: colors.textSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (text.isNotEmpty || (thinking.isEmpty && status == null))
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 15,
