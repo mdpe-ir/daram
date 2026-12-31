@@ -5,7 +5,7 @@ abstract final class AppInfo {
   static const String name = 'DARAM';
   static const String persianName = 'دارام';
   static const String version = '1.10.0';
-  static const String buildNumber = '19';
+  static const String buildNumber = '20';
   static const String tagline = 'پولت رو بشناس، هوشمندانه زندگی کن.';
   static const String taglineEn = 'Know Your Money. Own Your Future.';
   static const String fullVersion = '$version ($buildNumber)';
