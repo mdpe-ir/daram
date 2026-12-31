@@ -22,6 +22,10 @@ class SearchInbox extends SmsInbox {
       ('LOGIN', 'کد ورود: 123456\nپرداخت ۳۵۰ هزار تومان'),
       ('09123456789', 'سفارش اسنپ 350000 تومان https://example.com/123456'),
       ('OTHER', 'خرید کتاب 200 تومان'),
+      (
+        'KESHAVARZI',
+        'رمز دوم ۹۸۷۶۵۴ برای خرید از پذیرندهٔ اسنپ‌فود به مبلغ ۲۵۰٬۰۰۰ تومان',
+      ),
       ('FRIEND', 'امشب اسنپ بگیر'),
     ]) {
       yield InboxSms(id: sender, sender: sender, body: body, date: date);
@@ -61,7 +65,12 @@ void main() {
       );
       expect(
         (await search.query({'keywords': 'اسنپ'}))['results'],
-        hasLength(2),
+        hasLength(3),
+      );
+      final inline = await search.query({'amount_rial': 2500000});
+      expect(
+        (inline['results'] as List).single['payment_request_merchant'],
+        'اسنپ فود',
       );
       expect((await search.query({'from': '2025-01-01'}))['results'], isEmpty);
     },

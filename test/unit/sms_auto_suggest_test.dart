@@ -18,6 +18,9 @@ import 'package:daram/features/sms/domain/sms_message.dart';
 import 'package:daram/features/transactions/data/operation_repository.dart';
 import 'package:daram/features/transactions/data/transaction_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:daram/features/sms/data/sms_search.dart';
+
+import 'sms_search_test.dart' show SearchInbox;
 
 const _config = AIConfig(
   provider: AIProviderKind.openAICompatible,
@@ -33,7 +36,14 @@ const _categories = {
 };
 
 class _FakeProvider implements AIProvider {
-  _FakeProvider({this.reply = '', this.streamError, this.thrown});
+  _FakeProvider({
+    this.reply = '',
+    this.streamError,
+    this.thrown,
+    this.searches = 0,
+  });
+  final int searches;
+  int rounds = 0;
 
   final String reply;
   final AIStreamError? streamError;
@@ -53,6 +63,17 @@ class _FakeProvider implements AIProvider {
     this.config = config;
     this.messages = messages;
     this.tools = tools;
+    if (rounds++ < searches) {
+      final args = {'keywords': 'اسنپ'};
+      if (config.toolMode == AIToolMode.json) {
+        yield AIStreamText(jsonEncode({'search_sms': args}));
+      } else {
+        yield AIStreamToolCalls([
+          ToolCall(id: 'q$rounds', name: 'search_sms', arguments: args),
+        ]);
+      }
+      return;
+    }
     if (thrown != null) throw thrown!;
     if (streamError != null) {
       yield streamError!;
@@ -116,6 +137,42 @@ Category _category(String id, String name, CategoryType type) => Category(
 
 void main() {
   group('SmsAutoSuggestService', () {
+    for (final mode in AIToolMode.values) {
+      test('bounded SMS search in ${mode.name}', () async {
+        final inbox = SearchInbox();
+        final provider = _FakeProvider(
+          searches: 2,
+          reply:
+              '{"type":"expense","categoryId":"cat_food","description":"اسنپ"}',
+        );
+        Future<SmsAutoSuggestion> run(_FakeProvider p) =>
+            SmsAutoSuggestService(p, _config.copyWith(toolMode: mode)).suggest(
+              currentType: TransactionType.expense,
+              template: 'برداشت',
+              categories: _categories,
+              history: const [],
+              search: SmsSearch(inbox),
+              receivedAt: inbox.date,
+              amountRial: 3500000,
+              searchTool: const ToolDefinition(
+                name: 'search_sms',
+                description: 'search',
+                parameters: {},
+              ),
+            );
+        expect((await run(provider)).categoryId, 'cat_food');
+        expect(inbox.reads, 3);
+        expect(provider.tools, hasLength(mode == AIToolMode.json ? 0 : 1));
+        final sent = provider.messages!.map((m) => m.content).join();
+        expect(sent, contains('اسنپ فود'));
+        expect(sent, isNot(contains('123456')));
+        expect(sent, isNot(contains('3500000')));
+        final looping = _FakeProvider(searches: 9);
+        await expectLater(run(looping), throwsA(isA<ValidationException>()));
+        expect(looping.rounds, 4);
+        expect(inbox.reads, 7);
+      });
+    }
     test(
       'sends masked input without tools and parses a valid suggestion',
       () async {

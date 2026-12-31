@@ -6,6 +6,7 @@ import '../../../core/errors/app_exception.dart';
 import '../../../data/database/app_database.dart';
 import '../data/sms_auto_suggest_service.dart';
 import '../data/sms_inbox.dart';
+import '../data/sms_search.dart';
 import '../data/sms_nearby_matcher.dart';
 import '../data/sms_review_repository.dart';
 import '../domain/sms_message.dart';
@@ -29,6 +30,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
   final categoryRepository = ref.read(categoryRepositoryProvider);
   final inbox = ref.read(smsInboxProvider);
   final providerRegistry = ref.read(aiProviderRegistryProvider);
+  final registry = await ref.read(toolRegistryProvider.future);
   final categories = await categoryRepository.list();
   final categoryMap = {
     for (final category in categories)
@@ -96,6 +98,10 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
     config,
   );
   final suggestion = await service.suggest(
+    search: SmsSearch(inbox),
+    searchTool: registry.byName('search_sms'),
+    receivedAt: row.receivedAt,
+    amountRial: draft.amountRial.value,
     currentType: draft.type,
     currentCategoryId: draft.categoryId,
     currentDescription: draft.description,

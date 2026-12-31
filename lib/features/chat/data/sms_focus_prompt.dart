@@ -196,6 +196,7 @@ String _formatSmsRow(
       ' | حساب: ${draft.accountName.isEmpty ? 'نامشخص' : draft.accountName}'
       ' | دسته‌بندی: ${draft.categoryName ?? 'بدون دسته‌بندی'}'
       ' | تاریخ: ${draft.date.toIso()} (${datetime.date(draft.date)})'
+      ' | زمان دریافت: ${row.receivedAt.toUtc().toIso8601String()}'
       ' | سرشماره: ${row.sender}'
       ' | توضیح: ${draft.description ?? '—'}'
       ' | الگوی پیامک: ${row.template}'

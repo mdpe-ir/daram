@@ -8,8 +8,9 @@ class SmsSearch {
   final SmsInbox inbox;
 
   static final _merchant = RegExp(
-    r'(?:پذیرنده|فروشگاه|خرید از|پرداخت به|merchant)[ \t:：=-]+'
-    r'([آ-غف-یءئؤأإۀA-Za-z ]{2,60})(?=$|[\n،,.:؛\-0-9])',
+    r'(?:پذیرنده|فروشگاه|خرید از(?: پذیرنده)?|پرداخت به|merchant)ٔ?[ \t:：=-]+'
+    r'([\p{L} ]{2,60}?)(?= (?:به )?مبلغ|$|[\n،,.:؛\-0-9])',
+    unicode: true,
     multiLine: true,
     caseSensitive: false,
   );

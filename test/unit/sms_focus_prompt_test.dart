@@ -157,6 +157,7 @@ void main() {
     );
 
     expect(formatted, contains('suggestion_id: `sms-1`'));
+    expect(formatted, contains('2026-11-06T10:00:00.000Z'));
     expect(formatted, contains('200,000 تومان'));
     expect(formatted, contains('2026-11-06'));
     expect(formatted, contains('15 آبان 1405'));
