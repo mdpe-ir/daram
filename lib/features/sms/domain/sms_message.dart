@@ -98,7 +98,7 @@ final class SmsShape {
   static final _balance = RegExp(r'موجودی|مانده|balance', caseSensitive: false);
   static final _auth = RegExp(
     r'رمز|کد\s*(?:فعال\s*سازی|تایید|تأیید|ورود|اعتبارسنجی|احراز هویت|امنیتی|یک\s*بار\s*مصرف)|'
-    r'کد\s*(?::|=|شما)|(?:verification|security|login|activation)\s*code|'
+    r'کد\s*(?::|=|شما|\d)|verification|(?:security|login|activation)\s*(?:code|number|pin)|'
     r'one[ -]time|\botp\b|password|passcode|\bcvv2?\b|\bpin\b|محرمانه',
     caseSensitive: false,
   );

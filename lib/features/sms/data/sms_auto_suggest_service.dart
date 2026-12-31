@@ -69,9 +69,16 @@ class SmsAutoSuggestService {
         if (amountRial != null && amountRial != 0)
           'amount_rial': amountRial.abs(),
       };
+      final cache = <String, Map<String, Object?>>{};
+      Future<Map<String, Object?>> lookup(Map<String, Object?> filters) async {
+        final keys = filters.keys.toList()..sort();
+        final key = jsonEncode({for (final k in keys) k: filters[k]});
+        return cache[key] ??= await search!.query(filters);
+      }
+
       final initial = search == null || anchor.isEmpty
           ? null
-          : await search.query(anchor);
+          : await lookup(anchor);
       final enabled =
           search != null && searchTool != null && initial?['ok'] == true;
       final messages = <AIMessage>[
@@ -156,7 +163,7 @@ class SmsAutoSuggestService {
           AIMessage.assistant(text, toolCalls: jsonMode ? const [] : calls),
         );
         for (final call in calls) {
-          final result = await search.query(
+          final result = await lookup(
             call.arguments.isEmpty ? anchor : call.arguments,
           );
           final content = jsonEncode(result);

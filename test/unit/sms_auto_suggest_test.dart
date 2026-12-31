@@ -64,7 +64,7 @@ class _FakeProvider implements AIProvider {
     this.messages = messages;
     this.tools = tools;
     if (rounds++ < searches) {
-      final args = {'keywords': 'اسنپ'};
+      final args = {if (rounds.isEven) 'keywords': 'اسنپ'};
       if (config.toolMode == AIToolMode.json) {
         yield AIStreamText(jsonEncode({'search_sms': args}));
       } else {
@@ -161,7 +161,7 @@ void main() {
               ),
             );
         expect((await run(provider)).categoryId, 'cat_food');
-        expect(inbox.reads, 13);
+        expect(inbox.reads, 2);
         expect(provider.tools, hasLength(mode == AIToolMode.json ? 0 : 1));
         final sent = provider.messages!.map((m) => m.content).join();
         expect(sent, contains('اسنپ فود'));
@@ -756,6 +756,12 @@ void main() {
           sender: '1001',
           body: 'رمز پویا: 654321\nمبلغ خرید: 2,500,000 ریال',
           date: base.subtract(const Duration(seconds: 5)),
+        ),
+        InboxSms(
+          id: 'otp-en',
+          sender: 'BANK',
+          body: 'Debit 2,500,000 IRR\nYour verification number is 123456',
+          date: base,
         ),
         // Failed transaction with same amount (must be excluded)
         InboxSms(
