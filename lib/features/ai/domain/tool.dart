@@ -16,6 +16,7 @@ enum DaramTool {
   financialOverview('get_financial_overview'),
   generateReport('generate_report'),
   reviewSmsSuggestions('review_sms_suggestions'),
+  searchSms('search_sms'),
   confirmSmsSuggestion('confirm_sms_suggestion'),
   editSmsSuggestion('edit_sms_suggestion'),
   dismissSmsSuggestion('dismiss_sms_suggestion'),
@@ -71,6 +72,7 @@ enum DaramTool {
     DaramTool.financialOverview ||
     DaramTool.generateReport ||
     DaramTool.reviewSmsSuggestions ||
+    DaramTool.searchSms ||
     DaramTool.getMarketRates ||
     DaramTool.calculate ||
     DaramTool.calculateLoan => false,

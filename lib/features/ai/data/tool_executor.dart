@@ -39,6 +39,7 @@ import '../../obligations/domain/obligation.dart';
 import '../../sms/data/sms_review_repository.dart';
 import '../../sms/data/sms_evidence.dart';
 import '../../sms/data/sms_inbox.dart';
+import '../../sms/data/sms_search.dart';
 import '../../transactions/data/transaction_repository.dart';
 import '../../transactions/data/transfer_repository.dart';
 import '../../transactions/domain/transaction_record.dart';
@@ -222,6 +223,7 @@ class ToolExecutor {
           defaultCurrency,
         ),
         DaramTool.generateReport => _generateReport(call, defaultCurrency),
+        DaramTool.searchSms => _searchSms(call),
         DaramTool.reviewSmsSuggestions => _reviewSmsSuggestions(
           call,
           defaultCurrency,
@@ -1967,6 +1969,7 @@ class ToolExecutor {
           DaramTool.financialOverview ||
           DaramTool.generateReport ||
           DaramTool.reviewSmsSuggestions ||
+          DaramTool.searchSms ||
           DaramTool.confirmSmsSuggestion ||
           DaramTool.editSmsSuggestion ||
           DaramTool.dismissSmsSuggestion ||
@@ -3117,6 +3120,16 @@ class ToolExecutor {
   // ---------------------------------------------------------------------------
   // SMS suggestions
   // ---------------------------------------------------------------------------
+
+  Future<ToolExecution> _searchSms(ToolCall call) async {
+    final result = await SmsSearch(_smsInbox).query(call.arguments);
+    return ToolExecution(
+      toolCallId: call.id,
+      toolName: call.name,
+      ok: result['ok'] == true,
+      content: jsonEncode(result),
+    );
+  }
 
   Future<ToolExecution> _reviewSmsSuggestions(
     ToolCall call,

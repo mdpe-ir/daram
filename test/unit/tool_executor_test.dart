@@ -26,6 +26,9 @@ import 'package:daram/features/transactions/data/transfer_repository.dart';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:daram/features/ai/domain/tool.dart';
+
+import 'sms_search_test.dart' show SearchInbox;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,6 +68,7 @@ void main() {
       loans: loans,
       analytics: analytics,
       sms: sms,
+      smsInbox: SearchInbox(),
       chat: chat,
       assets: AssetRepository(db),
       obligations: ObligationRepository(db),
@@ -463,6 +467,23 @@ void main() {
     final category = (report['categories'] as List).single as Map;
     expect(category['amount_display'], '۲۵۰,۰۰۰ تومان');
     expect(category['share_display'], '۱۰۰٪');
+  });
+
+  test('search_sms reads merchant evidence without changing drafts', () async {
+    expect(DaramTool.fromName('search_sms')?.isWriteTool, false);
+    final id = await seedSms();
+    final before = await sms.find(id);
+    for (final args in [
+      {'sender': 'BANK'},
+      {'keywords': 'اسنپ'},
+    ]) {
+      final result = await run('search_sms', args);
+      expect(result.ok, true);
+      expect(result.content, contains('اسنپ فود'));
+      expect(result.content, isNot(contains('رمز')));
+      expect(result.smsSuggestionIds, isEmpty);
+    }
+    expect(await sms.find(id), before);
   });
 
   test('review_sms_suggestions returns cards and exact ids', () async {
@@ -1070,66 +1091,54 @@ void main() {
       });
       expect(rejected.ok, isFalse);
       final unchanged = (await chat.findPendingAction(actionId))!;
-      expect(
-        (unchanged.payload['fields'] as Map)['forgivenessRial'],
-        40000000,
-      );
+      expect((unchanged.payload['fields'] as Map)['forgivenessRial'], 40000000);
     },
   );
 
-  test(
-    'manage_obligation rejects editing below paid plus forgiven for cash and asset',
-    () async {
-      final obligations = ObligationRepository(db);
-      await obligations.save(
-        counterparty: 'رضا',
-        isReceivable: false,
-        amount: Rial.fromToman(75000000),
-      );
-      final cash = (await obligations.list()).single;
-      await obligations.recordPayment(
-        cash.id,
-        payment: Rial.fromToman(70000000),
-        forgiveness: Rial.fromToman(5000000),
-        date: CalendarDate(2026, 11, 6),
-      );
-      final cashResult = await run('manage_obligation', {
-        'action': 'update',
-        'obligation_id': cash.id,
-        'amount': 74999999,
-        'amount_unit': 'toman',
-      });
-      expect(cashResult.ok, isFalse);
-      expect(
-        cashResult.content,
-        contains('مجموع پرداخت‌ها و بخشودگی‌ها'),
-      );
+  test('manage_obligation rejects editing below paid plus forgiven for cash and asset', () async {
+    final obligations = ObligationRepository(db);
+    await obligations.save(
+      counterparty: 'رضا',
+      isReceivable: false,
+      amount: Rial.fromToman(75000000),
+    );
+    final cash = (await obligations.list()).single;
+    await obligations.recordPayment(
+      cash.id,
+      payment: Rial.fromToman(70000000),
+      forgiveness: Rial.fromToman(5000000),
+      date: CalendarDate(2026, 11, 6),
+    );
+    final cashResult = await run('manage_obligation', {
+      'action': 'update',
+      'obligation_id': cash.id,
+      'amount': 74999999,
+      'amount_unit': 'toman',
+    });
+    expect(cashResult.ok, isFalse);
+    expect(cashResult.content, contains('مجموع پرداخت‌ها و بخشودگی‌ها'));
 
-      await obligations.save(
-        counterparty: 'سارا',
-        isReceivable: true,
-        assetKind: AssetKind.gold,
-        quantity: AssetQuantity.tryParse('10')!,
-      );
-      final asset = (await obligations.list()).firstWhere((row) => row.isAsset);
-      await obligations.recordAssetPayment(
-        asset.id,
-        payment: AssetQuantity.tryParse('7')!,
-        forgiveness: AssetQuantity.tryParse('1.5')!,
-        date: CalendarDate(2026, 11, 6),
-      );
-      final assetResult = await run('manage_obligation', {
-        'action': 'update',
-        'obligation_id': asset.id,
-        'quantity': 8.4,
-      });
-      expect(assetResult.ok, isFalse);
-      expect(
-        assetResult.content,
-        contains('مجموع پرداخت‌ها و بخشودگی‌ها'),
-      );
-    },
-  );
+    await obligations.save(
+      counterparty: 'سارا',
+      isReceivable: true,
+      assetKind: AssetKind.gold,
+      quantity: AssetQuantity.tryParse('10')!,
+    );
+    final asset = (await obligations.list()).firstWhere((row) => row.isAsset);
+    await obligations.recordAssetPayment(
+      asset.id,
+      payment: AssetQuantity.tryParse('7')!,
+      forgiveness: AssetQuantity.tryParse('1.5')!,
+      date: CalendarDate(2026, 11, 6),
+    );
+    final assetResult = await run('manage_obligation', {
+      'action': 'update',
+      'obligation_id': asset.id,
+      'quantity': 8.4,
+    });
+    expect(assetResult.ok, isFalse);
+    expect(assetResult.content, contains('مجموع پرداخت‌ها و بخشودگی‌ها'));
+  });
 
   test(
     'update_pending_draft revalidates asset obligation forgiveness quantities',

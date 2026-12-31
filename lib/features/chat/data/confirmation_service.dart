@@ -165,6 +165,7 @@ class ConfirmationService {
           DaramTool.financialOverview ||
           DaramTool.generateReport ||
           DaramTool.reviewSmsSuggestions ||
+          DaramTool.searchSms ||
           DaramTool.confirmSmsSuggestion ||
           DaramTool.editSmsSuggestion ||
           DaramTool.dismissSmsSuggestion ||

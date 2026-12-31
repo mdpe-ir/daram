@@ -1,0 +1,15 @@
+{
+  "name": "search_sms",
+  "description": "جست‌وجوی محلی پیامک‌های مالی در کل تاریخچه و همهٔ سرشماره‌ها برای شناسایی خرید. دست‌کم یک فیلتر بده. حداکثر ده نتیجهٔ جدیدتر برمی‌گردد. برای محدود کردن جست‌وجو بازه را تغییر بده. نام پذیرنده در درخواست رمز، موفقیت پرداخت را ثابت نمی‌کند.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "from": {"type":"string","description":"شروع بازه با ساعت و منطقهٔ زمانی ISO 8601 میلادی"},
+      "until": {"type":"string","description":"پایان بازه با ساعت و منطقهٔ زمانی ISO 8601 میلادی"},
+      "amount_rial": {"type":"integer","minimum":1,"description":"مبلغ مثبت به ریال"},
+      "sender": {"type":"string","description":"سرشمارهٔ دقیق؛ برای جست‌وجو در همهٔ سرشماره‌ها حذف کن"},
+      "keywords": {"type":"string","description":"عبارت متنی مثل نام فروشگاه، بدون عدد"}
+    },
+    "additionalProperties":false
+  }
+}
