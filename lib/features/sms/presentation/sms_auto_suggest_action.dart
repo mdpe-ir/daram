@@ -60,6 +60,7 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
           date: row.receivedAt,
         ),
       );
+      if (shape.isAuthentication) return null;
       return SmsNearbyMatcher.truncateTemplate(shape.template);
     } on Object {
       return null;
@@ -70,18 +71,17 @@ Future<void> applySmsAutoSuggestion(WidgetRef ref, SmsSuggestionRow row) async {
   var template = row.template;
   String? contextTemplate;
   var relatedMessages = const <Map<String, Object?>>[];
-  if (SmsInbox.supported) {
+  if (SmsInbox.supported &&
+      await inbox.hasPermission().catchError((Object _) => false)) {
     template = await readMaskedTemplate(row.id) ?? row.template;
     var nearby = const <MatchedNearbySms>[];
     try {
-      if (await inbox.hasPermission()) {
-        nearby = await SmsNearbyMatcher.findMatches(
-          inbox: inbox,
-          targetId: row.id,
-          receivedAt: row.receivedAt,
-          amountRial: draft.amountRial,
-        );
-      }
+      nearby = await SmsNearbyMatcher.findMatches(
+        inbox: inbox,
+        targetId: row.id,
+        receivedAt: row.receivedAt,
+        amountRial: draft.amountRial,
+      );
     } on Object {
       nearby = const [];
     }

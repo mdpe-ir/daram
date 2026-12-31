@@ -81,7 +81,7 @@ final class SmsShape {
 
   static final _number = RegExp(r'\d+(?:[,٬،]\d{3})*');
   static final _links = RegExp(
-    r'(?:https?://|www\.)\S+|[\w.%+\-]+@[\w.\-]+\.[a-zA-Z]{2,}|[\w\-]+\.(?:ir|com|net|org)(?:/\S*)?',
+    r'(?:[a-z]+://|www\.)\S+|[\w.%+\-]+@[\w.\-]+\.[a-zA-Z]{2,}|(?:[\w\-]+\.)+[a-z]{2,}\b(?:[/?#]\S*)?',
     caseSensitive: false,
   );
   static final _expense = RegExp(
@@ -99,7 +99,7 @@ final class SmsShape {
   static final _auth = RegExp(
     r'رمز|کد\s*(?:فعال\s*سازی|تایید|تأیید|ورود|اعتبارسنجی|احراز هویت|امنیتی|یک\s*بار\s*مصرف)|'
     r'کد\s*(?::|=|شما)|(?:verification|security|login|activation)\s*code|'
-    r'one[ -]time|\botp\b|password|\bcvv2?\b|\bpin\b|محرمانه',
+    r'one[ -]time|\botp\b|password|passcode|\bcvv2?\b|\bpin\b|محرمانه',
     caseSensitive: false,
   );
   static final _failed = RegExp(r'ناموفق|انجام نشد|انجام نشده|نامعتبر|لغو شد');

@@ -50,9 +50,9 @@ class SmsInbox {
       }) ??
       [];
 
-  Future<String?> message(String sourceId) {
+  Future<String?> message(String sourceId) async {
     final parts = sourceId.split('-');
-    if (parts.length != 2) return Future.value();
+    if (parts.length != 2 || !await hasPermission()) return null;
     return _channel.invokeMethod<String>('message', {
       'id': int.parse(parts[0]),
       'date': int.parse(parts[1]),

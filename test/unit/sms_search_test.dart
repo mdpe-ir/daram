@@ -4,6 +4,7 @@ import 'package:daram/features/sms/data/sms_inbox.dart';
 import 'package:daram/features/sms/data/sms_search.dart';
 import 'package:daram/features/sms/domain/sms_message.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 
 class SearchInbox extends SmsInbox {
   bool allowed = true;
@@ -34,6 +35,30 @@ class SearchInbox extends SmsInbox {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('message lookup requires permission before accessing a body', () async {
+    const channel = MethodChannel('ir.daram.daram/sms');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return call.method == 'hasPermission' ? false : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await SmsInbox().message('1-123');
+    expect(calls, isNot(contains('message')));
+  });
+  test('shared masking handles bare links and alphabetic passcodes', () {
+    SmsShape shape(String body) => SmsShape(
+      InboxSms(id: 'a', sender: 'BANK', body: body, date: DateTime.utc(2020)),
+    );
+    expect(
+      shape('پرداخت 200 تومان pay.app/SecretToken').template,
+      isNot(contains('SecretToken')),
+    );
+    expect(shape('Passcode: ABCDEF\nپرداخت 200 تومان').isAuthentication, true);
+  });
   test(
     'search all senders by amount, retain ties and only safe payment context',
     () async {

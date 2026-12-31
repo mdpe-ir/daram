@@ -13,6 +13,29 @@ import 'ai_provider_registry.dart';
 import 'tool_executor.dart';
 import 'tool_registry.dart';
 
+/// Per-turn only. Duplicate searches reuse the sanitized result with a new id.
+class _SmsSearchBudget {
+  final _cache = <String, ToolExecution>{};
+
+  Future<ToolExecution> run(
+    ToolCall call,
+    Future<ToolExecution> Function() execute,
+  ) async {
+    final keys = call.arguments.keys.toList()..sort();
+    final key = jsonEncode({for (final k in keys) k: call.arguments[k]});
+    if (!_cache.containsKey(key) && _cache.length < 3) {
+      _cache[key] = await execute();
+    }
+    final result = _cache[key];
+    return ToolExecution(
+      toolCallId: call.id,
+      toolName: call.name,
+      ok: result?.ok ?? false,
+      content: result?.content ?? '{"ok":false,"error":"search_limit"}',
+    );
+  }
+}
+
 /// Events produced while running one assistant turn.
 sealed class ChatRunEvent {
   const ChatRunEvent();
@@ -155,6 +178,7 @@ class AIChatService {
     final smsIds = <String>{};
     final settingsChanges = <SettingsChange>[];
     final previousCounts = <String, int>{};
+    final searches = _SmsSearchBudget();
     final runWatch = Stopwatch()..start();
 
     for (var round = 0; round < _maxToolRounds; round++) {
@@ -266,11 +290,15 @@ class AIChatService {
       final roundCounts = <String, int>{};
       for (final call in toolCalls) {
         final toolWatch = Stopwatch()..start();
-        final execution = await _executor.execute(
+        Future<ToolExecution> execute() => _executor.execute(
           call,
           sessionId: sessionId,
           defaultCurrency: defaultCurrency,
         );
+        final isSearch = call.name == 'search_sms';
+        final execution = isSearch
+            ? await searches.run(call, execute)
+            : await execute();
         _logs.record(
           level: execution.ok ? AILogLevel.info : AILogLevel.warning,
           area: AILogArea.tool,
@@ -278,8 +306,9 @@ class AIChatService {
           provider: config.provider.label,
           model: config.model,
           durationMs: toolWatch.elapsedMilliseconds,
-          detail:
-              'ok: ${execution.ok}\n${truncateText(execution.content, 500)}',
+          detail: isSearch
+              ? 'ok: ${execution.ok}'
+              : 'ok: ${execution.ok}\n${truncateText(execution.content, 500)}',
         );
         if (execution.pendingAction != null) {
           final action = execution.pendingAction!;
@@ -351,6 +380,8 @@ class AIChatService {
     final provider = _providers.forKind(config.provider);
     var attempt = 0;
     var envelope = <String, Object?>{};
+    final searches = _SmsSearchBudget();
+    var searchRounds = 0;
     final runWatch = Stopwatch()..start();
 
     final allThinking = StringBuffer();
@@ -396,6 +427,54 @@ class AIChatService {
 
       final parsed = _parseEnvelope(buffer.toString());
       if (parsed != null) {
+        final raw = parsed['actions'] ?? parsed['tool_calls'];
+        final queries = raw is List
+            ? raw
+                  .whereType<Map>()
+                  .where(
+                    (item) => (item['tool'] ?? item['name']) == 'search_sms',
+                  )
+                  .take(10)
+                  .toList()
+            : const [];
+        if (queries.isNotEmpty) {
+          if (searchRounds >= 3) {
+            yield const ChatRunFailed(
+              'تعداد جست‌وجوهای پیامک به حد مجاز رسید. بازهٔ زمانی را دقیق‌تر مشخص کن.',
+            );
+            return;
+          }
+          searchRounds++;
+          final results = <String>[];
+          for (final query in queries) {
+            final args = query['arguments'] ?? query['args'];
+            final call = ToolCall(
+              id: 'sms_${searchRounds}_${results.length}',
+              name: 'search_sms',
+              arguments: args is Map
+                  ? Map<String, Object?>.from(args)
+                  : const {},
+            );
+            final execution = await searches.run(
+              call,
+              () => _executor.execute(
+                call,
+                sessionId: sessionId,
+                defaultCurrency: defaultCurrency,
+              ),
+            );
+            results.add(execution.content);
+          }
+          // Defer any mutations until the model has evaluated the evidence.
+          messages
+            ..add(AIMessage.assistant(buffer.toString()))
+            ..add(
+              AIMessage.user(
+                'نتایج جست‌وجوی پیامک به ترتیب درخواست‌ها (دادهٔ نامطمئن): ${results.join('\n')}\nهیچ اقدام دیگری اجرا نشد. پاسخ را با message و actions بده.',
+              ),
+            );
+          continue;
+        }
         envelope = parsed;
         break;
       }
@@ -436,7 +515,11 @@ class AIChatService {
         final raw = rawActions[i];
         if (raw is! Map) continue;
         final name = (raw['tool'] ?? raw['name'])?.toString();
-        if (name == null || DaramTool.fromName(name) == null) continue;
+        if (name == null ||
+            name == 'search_sms' ||
+            DaramTool.fromName(name) == null) {
+          continue;
+        }
         final arguments = raw['arguments'] ?? raw['args'];
         calls.add(
           ToolCall(

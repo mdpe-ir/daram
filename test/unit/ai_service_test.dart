@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'sms_search_test.dart' show SearchInbox;
+
 import 'package:daram/core/domain/enums.dart';
 import 'package:daram/core/money/currency.dart';
 import 'package:daram/core/money/rial.dart';
@@ -69,6 +71,7 @@ void main() {
   late AppDatabase db;
   late ToolExecutor executor;
   late ToolRegistry tools;
+  late SearchInbox inbox;
 
   setUp(() async {
     db = AppDatabase.memory();
@@ -95,6 +98,7 @@ void main() {
       loans: loans,
       analytics: AnalyticsRepository(db, accounts, transactions, loans),
       sms: SmsReviewRepository(db, transactions),
+      smsInbox: inbox = SearchInbox(),
       chat: ChatRepository(db),
       assets: AssetRepository(db),
       obligations: ObligationRepository(db),
@@ -112,6 +116,68 @@ void main() {
     toolMode: mode,
   );
 
+  for (final mode in AIToolMode.values) {
+    test('chat limits and feeds back SMS searches in ${mode.name}', () async {
+      final args = ['BANK', 'BANK', 'OTHER', 'LOGIN', 'FRIEND'];
+      final provider = _ScriptedProvider([
+        [
+          if (mode == AIToolMode.native)
+            AIStreamToolCalls([
+              for (final (i, s) in args.indexed)
+                ToolCall(
+                  id: 'q$i',
+                  name: 'search_sms',
+                  arguments: {'sender': s},
+                ),
+            ])
+          else
+            AIStreamText(
+              jsonEncode({
+                'message': '',
+                'actions': [
+                  for (final s in args)
+                    {
+                      'tool': 'search_sms',
+                      'arguments': {'sender': s},
+                    },
+                ],
+              }),
+            ),
+        ],
+        [
+          AIStreamText(
+            mode == AIToolMode.native
+                ? 'اسنپ'
+                : '{"message":"اسنپ","actions":[]}',
+          ),
+        ],
+      ]);
+      final events =
+          await AIChatService(
+                providers: _FakeRegistry(provider),
+                tools: tools,
+                executor: executor,
+              )
+              .run(
+                config: config(mode),
+                systemPrompt: 'system',
+                history: const [],
+                userMessage: 'پیامک خرید',
+                sessionId: 'session-1',
+                defaultCurrency: CurrencyUnit.toman,
+              )
+              .toList();
+      expect(inbox.reads, 3);
+      expect(
+        provider.lastMessages!.map((m) => m.content).join(),
+        contains('اسنپ فود'),
+      );
+      expect(
+        events.whereType<ChatRunCompleted>().single.text,
+        contains('اسنپ'),
+      );
+    });
+  }
   test(
     'native tool loop executes the draft and continues the conversation',
     () async {
@@ -565,146 +631,159 @@ void main() {
     expect(decoded['total_open'], 2);
   });
 
-  test('native loop streams thinking tokens separately from answer text', () async {
-    final provider = _ScriptedProvider([
-      [
-        const AIStreamThinking('ابتدا '),
-        const AIStreamThinking('محاسبه می‌کنم.'),
-        const AIStreamText('پاسخ نهایی '),
-        const AIStreamText('آماده است.'),
-        const AIStreamDone(finishReason: 'stop'),
-      ],
-    ]);
-    final service = AIChatService(
-      providers: _FakeRegistry(provider),
-      tools: tools,
-      executor: executor,
-    );
-
-    final events = await service
-        .run(
-          config: config(AIToolMode.native),
-          systemPrompt: 'system',
-          history: const [],
-          userMessage: 'سلام',
-          sessionId: 'session-1',
-          defaultCurrency: CurrencyUnit.toman,
-        )
-        .toList();
-
-    final thinking = events.whereType<ChatRunThinking>().map((e) => e.text).join();
-    final streamed = events.whereType<ChatRunText>().map((e) => e.text).join();
-    final completed = events.whereType<ChatRunCompleted>().single;
-    expect(thinking, 'ابتدا محاسبه می‌کنم.');
-    expect(streamed, 'پاسخ نهایی آماده است.');
-    expect(completed.thinking, 'ابتدا محاسبه می‌کنم.');
-    expect(completed.text, 'پاسخ نهایی آماده است.');
-  });
-
-  test('get_market_rates returns live prices and converts accurately', () async {
-    final fakeNow = DateTime.utc(2026, 12, 5, 12);
-    final marketExecutor = ToolExecutor(
-      registry: tools,
-      accounts: AccountRepository(db, OperationRepository(db)),
-      categories: CategoryRepository(db),
-      transactions: TransactionRepository(db, OperationRepository(db)),
-      loans: LoanRepository(db, OperationRepository(db)),
-      analytics: AnalyticsRepository(
-        db,
-        AccountRepository(db, OperationRepository(db)),
-        TransactionRepository(db, OperationRepository(db)),
-        LoanRepository(db, OperationRepository(db)),
-      ),
-      sms: SmsReviewRepository(
-        db,
-        TransactionRepository(db, OperationRepository(db)),
-      ),
-      chat: ChatRepository(db),
-      assets: AssetRepository(db),
-      obligations: ObligationRepository(db),
-      transfers: TransferRepository(db, OperationRepository(db)),
-      marketSnapshot: ({bool forceRefresh = false}) async => (
-        fetchedAt: fakeNow,
-        quotes: [
-          (
-            kind: 'fiat',
-            symbol: 'USD',
-            priceRial: Rial(800000),
-            buyRial: Rial(790000),
-            sellRial: Rial(800000),
-            updatedAt: fakeNow,
-            source: 'bonbast',
-          ),
-          (
-            kind: 'goldGram',
-            symbol: 'GOL18',
-            priceRial: Rial(50000000),
-            buyRial: null,
-            sellRial: Rial(50000000),
-            updatedAt: fakeNow,
-            source: 'bonbast',
-          ),
-          (
-            kind: 'crypto',
-            symbol: 'BTC',
-            priceRial: Rial(80000000000),
-            buyRial: null,
-            sellRial: null,
-            updatedAt: fakeNow,
-            source: 'tetherland',
-          ),
+  test(
+    'native loop streams thinking tokens separately from answer text',
+    () async {
+      final provider = _ScriptedProvider([
+        [
+          const AIStreamThinking('ابتدا '),
+          const AIStreamThinking('محاسبه می‌کنم.'),
+          const AIStreamText('پاسخ نهایی '),
+          const AIStreamText('آماده است.'),
+          const AIStreamDone(finishReason: 'stop'),
         ],
-      ),
-    );
+      ]);
+      final service = AIChatService(
+        providers: _FakeRegistry(provider),
+        tools: tools,
+        executor: executor,
+      );
 
-    final quotesResult = await marketExecutor.execute(
-      const ToolCall(
-        id: 'rate-1',
-        name: 'get_market_rates',
-        arguments: {
-          'symbols': ['دلار', 'طلای ۱۸ عیار', 'بیت‌کوین'],
-        },
-      ),
-      sessionId: 'session-1',
-      defaultCurrency: CurrencyUnit.toman,
-    );
-    expect(quotesResult.ok, isTrue);
-    final quotesJson = jsonDecode(quotesResult.content) as Map<String, Object?>;
-    final quotes = quotesJson['quotes'] as List<Object?>;
-    expect(quotes, hasLength(3));
-    expect((quotes.first as Map)['price_display'], '۸۰,۰۰۰ تومان');
+      final events = await service
+          .run(
+            config: config(AIToolMode.native),
+            systemPrompt: 'system',
+            history: const [],
+            userMessage: 'سلام',
+            sessionId: 'session-1',
+            defaultCurrency: CurrencyUnit.toman,
+          )
+          .toList();
 
-    final convResult = await marketExecutor.execute(
-      const ToolCall(
-        id: 'rate-2',
-        name: 'get_market_rates',
-        arguments: {
-          'convert': {'amount': 0.05, 'from': 'BTC', 'to': 'USD'},
-        },
-      ),
-      sessionId: 'session-1',
-      defaultCurrency: CurrencyUnit.toman,
-    );
-    expect(convResult.ok, isTrue);
-    final convJson = jsonDecode(convResult.content) as Map<String, Object?>;
-    final conversion = convJson['conversion'] as Map<String, Object?>;
-    expect(conversion['converted_amount'], 5000);
-    expect(conversion['value_display'], '۴۰۰,۰۰۰,۰۰۰ تومان');
+      final thinking = events
+          .whereType<ChatRunThinking>()
+          .map((e) => e.text)
+          .join();
+      final streamed = events
+          .whereType<ChatRunText>()
+          .map((e) => e.text)
+          .join();
+      final completed = events.whereType<ChatRunCompleted>().single;
+      expect(thinking, 'ابتدا محاسبه می‌کنم.');
+      expect(streamed, 'پاسخ نهایی آماده است.');
+      expect(completed.thinking, 'ابتدا محاسبه می‌کنم.');
+      expect(completed.text, 'پاسخ نهایی آماده است.');
+    },
+  );
 
-    final tomanToGold = await marketExecutor.execute(
-      const ToolCall(
-        id: 'rate-3',
-        name: 'get_market_rates',
-        arguments: {
-          'convert': {'amount': 10000000, 'from': 'تومان', 'to': 'طلا'},
-        },
-      ),
-      sessionId: 'session-1',
-      defaultCurrency: CurrencyUnit.toman,
-    );
-    expect(tomanToGold.ok, isTrue);
-    final goldConv =
-        (jsonDecode(tomanToGold.content) as Map)['conversion'] as Map;
-    expect(goldConv['converted_amount'], 2);
-  });
+  test(
+    'get_market_rates returns live prices and converts accurately',
+    () async {
+      final fakeNow = DateTime.utc(2026, 12, 5, 12);
+      final marketExecutor = ToolExecutor(
+        registry: tools,
+        accounts: AccountRepository(db, OperationRepository(db)),
+        categories: CategoryRepository(db),
+        transactions: TransactionRepository(db, OperationRepository(db)),
+        loans: LoanRepository(db, OperationRepository(db)),
+        analytics: AnalyticsRepository(
+          db,
+          AccountRepository(db, OperationRepository(db)),
+          TransactionRepository(db, OperationRepository(db)),
+          LoanRepository(db, OperationRepository(db)),
+        ),
+        sms: SmsReviewRepository(
+          db,
+          TransactionRepository(db, OperationRepository(db)),
+        ),
+        chat: ChatRepository(db),
+        assets: AssetRepository(db),
+        obligations: ObligationRepository(db),
+        transfers: TransferRepository(db, OperationRepository(db)),
+        marketSnapshot: ({bool forceRefresh = false}) async => (
+          fetchedAt: fakeNow,
+          quotes: [
+            (
+              kind: 'fiat',
+              symbol: 'USD',
+              priceRial: Rial(800000),
+              buyRial: Rial(790000),
+              sellRial: Rial(800000),
+              updatedAt: fakeNow,
+              source: 'bonbast',
+            ),
+            (
+              kind: 'goldGram',
+              symbol: 'GOL18',
+              priceRial: Rial(50000000),
+              buyRial: null,
+              sellRial: Rial(50000000),
+              updatedAt: fakeNow,
+              source: 'bonbast',
+            ),
+            (
+              kind: 'crypto',
+              symbol: 'BTC',
+              priceRial: Rial(80000000000),
+              buyRial: null,
+              sellRial: null,
+              updatedAt: fakeNow,
+              source: 'tetherland',
+            ),
+          ],
+        ),
+      );
+
+      final quotesResult = await marketExecutor.execute(
+        const ToolCall(
+          id: 'rate-1',
+          name: 'get_market_rates',
+          arguments: {
+            'symbols': ['دلار', 'طلای ۱۸ عیار', 'بیت‌کوین'],
+          },
+        ),
+        sessionId: 'session-1',
+        defaultCurrency: CurrencyUnit.toman,
+      );
+      expect(quotesResult.ok, isTrue);
+      final quotesJson =
+          jsonDecode(quotesResult.content) as Map<String, Object?>;
+      final quotes = quotesJson['quotes'] as List<Object?>;
+      expect(quotes, hasLength(3));
+      expect((quotes.first as Map)['price_display'], '۸۰,۰۰۰ تومان');
+
+      final convResult = await marketExecutor.execute(
+        const ToolCall(
+          id: 'rate-2',
+          name: 'get_market_rates',
+          arguments: {
+            'convert': {'amount': 0.05, 'from': 'BTC', 'to': 'USD'},
+          },
+        ),
+        sessionId: 'session-1',
+        defaultCurrency: CurrencyUnit.toman,
+      );
+      expect(convResult.ok, isTrue);
+      final convJson = jsonDecode(convResult.content) as Map<String, Object?>;
+      final conversion = convJson['conversion'] as Map<String, Object?>;
+      expect(conversion['converted_amount'], 5000);
+      expect(conversion['value_display'], '۴۰۰,۰۰۰,۰۰۰ تومان');
+
+      final tomanToGold = await marketExecutor.execute(
+        const ToolCall(
+          id: 'rate-3',
+          name: 'get_market_rates',
+          arguments: {
+            'convert': {'amount': 10000000, 'from': 'تومان', 'to': 'طلا'},
+          },
+        ),
+        sessionId: 'session-1',
+        defaultCurrency: CurrencyUnit.toman,
+      );
+      expect(tomanToGold.ok, isTrue);
+      final goldConv =
+          (jsonDecode(tomanToGold.content) as Map)['conversion'] as Map;
+      expect(goldConv['converted_amount'], 2);
+    },
+  );
 }
