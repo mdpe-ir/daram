@@ -19,6 +19,7 @@ import '../../sms/data/sms_inbox.dart';
 import '../../sms/data/sms_review_repository.dart';
 import '../../sms/presentation/sms_controller.dart';
 import '../domain/chat_models.dart';
+import 'chat_activity.dart';
 import '../domain/sms_chat_focus.dart';
 import 'chat_controller.dart';
 import 'chat_drawer.dart';
@@ -262,9 +263,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             thinking: state.streamingThinking,
                             status: state.streamingStatus,
                             steps: state.toolSteps,
-                            onStop: () => ref
-                                .read(chatControllerProvider.notifier)
-                                .stop(),
                           );
                         }
                         final message = state.messages[index];
@@ -837,16 +835,14 @@ class _AssistantBubble extends StatelessWidget {
               // the assistant turn hugs the avatar side of the thread.
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (rawSteps is List && rawSteps.isNotEmpty)
-                  _ToolSteps(rawSteps.whereType<String>().toList()),
-                if (thinking.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: _ThinkingPanel(
-                      thinking: thinking,
-                      streaming: false,
-                      initiallyExpanded: false,
-                    ),
+                if (thinking.isNotEmpty ||
+                    rawSteps is List && rawSteps.isNotEmpty)
+                  ChatActivity(
+                    key: ValueKey(message.id),
+                    thinking: thinking,
+                    steps: rawSteps is List
+                        ? rawSteps.whereType<String>().toList()
+                        : const [],
                   ),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1101,69 +1097,22 @@ class _InfoMessage extends StatelessWidget {
   }
 }
 
-class _ToolSteps extends StatelessWidget {
-  const _ToolSteps(this.steps);
-  final List<String> steps;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.daram;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: colors.chatAssistant,
-        borderRadius: BorderRadius.circular(14),
-        child: ExpansionTile(
-          shape: const Border(),
-          leading: Icon(
-            LucideIcons.wrench,
-            size: 17,
-            color: colors.textSecondary,
-          ),
-          title: Text(
-            'فعالیت ابزارها · ${PersianDigits.toPersian('${steps.length}')}',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: colors.textSecondary),
-          ),
-          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final step in steps)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  step,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: colors.textSecondary),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _StreamingMessage extends StatelessWidget {
   const _StreamingMessage({
     required this.text,
     required this.thinking,
     this.status,
     required this.steps,
-    required this.onStop,
   });
 
   final String text;
   final String thinking;
   final String? status;
   final List<String> steps;
-  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.daram;
-    final isThinkingActive =
-        thinking.isNotEmpty && text.isEmpty && status == null;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Row(
@@ -1178,47 +1127,19 @@ class _StreamingMessage extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                if (thinking.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: _ThinkingPanel(
-                      thinking: thinking,
-                      streaming: isThinkingActive,
-                      initiallyExpanded: true,
-                    ),
+                if (text.isEmpty ||
+                    thinking.isNotEmpty ||
+                    steps.isNotEmpty ||
+                    status != null)
+                  ChatActivity(
+                    live: true,
+                    status:
+                        status ??
+                        (text.isNotEmpty ? 'در حال نوشتن پاسخ…' : null),
+                    thinking: thinking,
+                    steps: steps,
                   ),
-                if (steps.isNotEmpty) _ToolSteps(steps),
-                if (status != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 10,
-                        horizontal: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox.square(
-                            dimension: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: colors.accent,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Flexible(
-                            child: Text(
-                              status!,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(color: colors.textSecondary),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (text.isNotEmpty || (thinking.isEmpty && status == null))
+                if (text.isNotEmpty)
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 15,
@@ -1234,31 +1155,16 @@ class _StreamingMessage extends StatelessWidget {
                       ),
                       border: Border.all(color: colors.border),
                     ),
-                    child: text.isNotEmpty
-                        ? MarkdownBody(
-                            data: text,
-                            selectable: false,
-                            styleSheet:
-                                MarkdownStyleSheet.fromTheme(Theme.of(context))
-                                    .copyWith(
-                                      p: Theme.of(context).textTheme.bodyMedium
-                                          ?.copyWith(height: 1.85),
-                                    ),
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _TypingDots(color: colors.textMuted),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                child: Text(
-                                  status ?? 'در حال اتصال و آماده‌سازی پاسخ…',
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(color: colors.textMuted),
-                                ),
+                    child: MarkdownBody(
+                      data: text,
+                      selectable: false,
+                      styleSheet:
+                          MarkdownStyleSheet.fromTheme(Theme.of(context))
+                              .copyWith(
+                                p: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(height: 1.85),
                               ),
-                            ],
-                          ),
+                    ),
                   ),
               ],
             ),
@@ -1266,173 +1172,6 @@ class _StreamingMessage extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _ThinkingPanel extends StatefulWidget {
-  const _ThinkingPanel({
-    required this.thinking,
-    required this.streaming,
-    required this.initiallyExpanded,
-  });
-
-  final String thinking;
-  final bool streaming;
-  final bool initiallyExpanded;
-
-  @override
-  State<_ThinkingPanel> createState() => _ThinkingPanelState();
-}
-
-class _ThinkingPanelState extends State<_ThinkingPanel> {
-  late bool _expanded = widget.initiallyExpanded;
-  bool _userToggled = false;
-
-  @override
-  void didUpdateWidget(covariant _ThinkingPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!_userToggled && oldWidget.streaming && !widget.streaming) {
-      // Auto-collapse once final answer starts streaming unless user toggled it.
-      _expanded = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.daram;
-    final textTheme = Theme.of(context).textTheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => setState(() {
-              _userToggled = true;
-              _expanded = !_expanded;
-            }),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    LucideIcons.brain,
-                    size: 14,
-                    color: widget.streaming ? colors.accent : colors.textMuted,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      widget.streaming
-                          ? 'مدل در حال تفکر است…'
-                          : 'فرآیند تفکر مدل',
-                      style: textTheme.labelSmall?.copyWith(
-                        color: widget.streaming
-                            ? colors.accent
-                            : colors.textSecondary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (widget.streaming) ...[
-                    _TypingDots(color: colors.accent),
-                    const SizedBox(width: 6),
-                  ],
-                  Icon(
-                    _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-                    size: 15,
-                    color: colors.textMuted,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded)
-            Container(
-              constraints: const BoxConstraints(maxHeight: 240),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.divider)),
-              ),
-              child: SingleChildScrollView(
-                reverse: widget.streaming,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                child: SelectableText(
-                  widget.thinking,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.textSecondary,
-                    height: 1.65,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TypingDots extends StatefulWidget {
-  const _TypingDots({required this.color});
-
-  final Color color;
-
-  @override
-  State<_TypingDots> createState() => _TypingDotsState();
-}
-
-class _TypingDotsState extends State<_TypingDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < 3; i++)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Opacity(
-                  opacity: 0.3 + 0.7 * _wave(i),
-                  child: Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: widget.color,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-
-  double _wave(int index) {
-    final phase = (_controller.value + index * 0.18) % 1;
-    if (phase < 0.5) return phase * 2;
-    return (1 - phase) * 2;
   }
 }
 

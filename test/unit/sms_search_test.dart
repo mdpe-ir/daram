@@ -22,7 +22,7 @@ class SearchInbox extends SmsInbox {
       ),
       ('LOGIN', 'کد ورود: 765432\nپرداخت ۳۵۰ هزار تومان'),
       ('09123456789', 'سفارش اسنپ 350000 تومان https://example.com/123456'),
-      ('OTHER', 'خرید کتاب 200 تومان'),
+      ('OTHER', 'خرید کتاب 200 تومان\nکد پیگیری: 454545'),
       (
         'KESHAVARZI',
         'رمز دوم ۹۸۷۶۵۴ برای خرید از پذیرندهٔ اسنپ‌فود به مبلغ ۲۵۰٬۰۰۰ تومان',
@@ -36,6 +36,13 @@ class SearchInbox extends SmsInbox {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('transaction reference codes stay available to the model', () async {
+    final result = await SmsSearch(SearchInbox()).query({'sender': 'OTHER'});
+    expect(
+      (result['results'] as List).single['template'],
+      'خرید کتاب 200 تومان\nکد پیگیری: 454545',
+    );
+  });
   test('message lookup requires permission before accessing a body', () async {
     const channel = MethodChannel('ir.daram.daram/sms');
     final messenger =

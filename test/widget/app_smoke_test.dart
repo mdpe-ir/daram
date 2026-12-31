@@ -188,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('پیش‌نویس مالی'), findsOneWidget);
-    expect(find.text('فعالیت ابزارها · ۱'), findsOneWidget);
+    expect(find.text('۱ مرحله انجام شد'), findsOneWidget);
     expect(find.textContaining('hidden'), findsNothing);
     expect(find.text('تأیید و ثبت'), findsOneWidget);
 

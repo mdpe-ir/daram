@@ -420,7 +420,10 @@ class ChatController extends Notifier<ChatUiState> {
     final sessionId = _activeRunSessionId;
     final partial = _buffer.toString().trim();
     final thinking = _thinkingBuffer.toString().trim();
-    if (sessionId != null && (partial.isNotEmpty || thinking.isNotEmpty)) {
+    if (sessionId != null &&
+        (partial.isNotEmpty ||
+            thinking.isNotEmpty ||
+            state.toolSteps.isNotEmpty)) {
       await _chat.addMessage(
         sessionId: sessionId,
         role: ChatRole.assistant,
@@ -428,7 +431,10 @@ class ChatController extends Notifier<ChatUiState> {
             ? '_(پاسخ متوقف شد.)_'
             : '$partial\n\n_(پاسخ متوقف شد.)_',
         type: ChatMessageType.text,
-        metadata: {if (thinking.isNotEmpty) 'thinking': thinking},
+        metadata: {
+          if (thinking.isNotEmpty) 'thinking': thinking,
+          if (state.toolSteps.isNotEmpty) 'toolSteps': state.toolSteps,
+        },
       );
     }
     state = state.copyWith(

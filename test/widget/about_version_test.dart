@@ -71,8 +71,11 @@ void main() {
     await tester.scrollUntilVisible(find.textContaining('جدول اقساط'), 220);
     expect(find.textContaining('جدول اقساط'), findsOneWidget);
     expect(find.textContaining('همهٔ سرشماره‌ها'), findsOneWidget);
-    await tester.scrollUntilVisible(find.textContaining('خود رمز'), 250);
-    expect(find.textContaining('خود رمز'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('متن کامل پیامک‌های مالی'),
+      250,
+    );
+    expect(find.textContaining('فقط نام پذیرنده'), findsOneWidget);
     expect(find.textContaining('سرویس هوش مصنوعی'), findsWidgets);
     expect(find.textContaining('فاز یک'), findsNothing);
   });

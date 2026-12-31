@@ -608,7 +608,7 @@ void main() {
   });
 
   testWidgets(
-    'auto-suggest success stores masked changes and shows feedback',
+    'auto-suggest sends original bank and receipt text and shows feedback',
     (tester) async {
       tester.view.physicalSize = const Size(393, 851);
       tester.view.devicePixelRatio = 1;
@@ -628,6 +628,7 @@ void main() {
         channelCalls.add(call.method);
         return switch (call.method) {
           'hasPermission' => true,
+          'message' => 'برداشت: 2000000 ریال',
           'messages' => [
             {
               'id': 9,
@@ -672,7 +673,7 @@ void main() {
           .into(db.smsSuggestions)
           .insert(
             SmsSuggestionsCompanion.insert(
-              id: 'sms-auto-1',
+              id: '8-1793959200000',
               sender: '1001',
               receivedAt: DateTime.utc(2026, 11, 6, 10),
               template: 'برداشت: [n0] ریال',
@@ -698,7 +699,7 @@ void main() {
             theme: DaramTheme.dark(),
             home: const Scaffold(
               body: SingleChildScrollView(
-                child: SmsSuggestionCards(ids: ['sms-auto-1']),
+                child: SmsSuggestionCards(ids: ['8-1793959200000']),
               ),
             ),
           ),
@@ -714,22 +715,20 @@ void main() {
       expect(find.text('پیشنهاد خودکار اعمال شد.'), findsOneWidget);
       final request = provider.lastMessages!.last.content;
       final body = jsonDecode(request) as Map<String, Object?>;
-      expect(body['template'], 'برداشت: [n0] ریال');
+      expect(body['template'], 'برداشت: 2000000 ریال');
       expect(channelCalls, containsAll(['hasPermission', 'messages']));
       final related = body['related_messages'] as List<Object?>;
       expect(related, hasLength(1));
       final firstRelated = related.single as Map<String, Object?>;
       expect(firstRelated['sender'], 'PARK');
       expect(firstRelated['template'], contains('پارکینگ برج میلاد'));
-      expect(firstRelated['template'], contains('[n0]'));
+      expect(firstRelated['template'], contains('۲۰۰٬۰۰۰ تومان'));
       expect(firstRelated['offsetSeconds'], -25);
-      expect(request, isNot(contains('2000000')));
-      expect(request, isNot(contains('۲۰۰')));
       expect(request, isNot(contains('حساب ملت')));
 
       final row = await (db.select(
         db.smsSuggestions,
-      )..where((item) => item.id.equals('sms-auto-1'))).getSingle();
+      )..where((item) => item.id.equals('8-1793959200000'))).getSingle();
       final payload = jsonDecode(row.payload) as Map<String, Object?>;
       expect(payload['description'], 'پارکینگ');
       expect(payload['categoryId'], 'cat_transport');

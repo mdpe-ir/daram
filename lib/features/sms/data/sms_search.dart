@@ -27,7 +27,7 @@ class SmsSearch {
     r'سفارش|رسید|صورتحساب|کرایه|قبض|عوارض|پذیرنده',
   );
   static final _secret = RegExp(
-    r'رمز|کد|محرمانه|otp|pin|password|cvv|verification|passcode',
+    r'رمز|کد(?!\s*(?:پیگیری|رهگیری|مرجع|سفارش|پذیرنده))|محرمانه|\botp\b|\bpin\b|password|cvv|verification|passcode',
     caseSensitive: false,
   );
   static final _invalidKeyword = RegExp(r'\d|[\[\]]');
