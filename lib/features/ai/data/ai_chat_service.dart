@@ -14,9 +14,8 @@ import 'ai_provider_registry.dart';
 import 'tool_executor.dart';
 import 'tool_registry.dart';
 
-/// Per-turn only. Duplicate searches reuse the sanitized result with a new id.
-class _SmsSearchBudget {
-  static const limit = 10;
+/// Per-turn only. Duplicate searches reuse the result with a new id.
+class _SmsSearchCache {
   final _cache = <String, ToolExecution>{};
 
   Future<ToolExecution> run(
@@ -25,15 +24,12 @@ class _SmsSearchBudget {
   ) async {
     final keys = call.arguments.keys.toList()..sort();
     final key = jsonEncode({for (final k in keys) k: call.arguments[k]});
-    if (!_cache.containsKey(key) && _cache.length < limit) {
-      _cache[key] = await execute();
-    }
-    final result = _cache[key];
+    final result = _cache[key] ??= await execute();
     return ToolExecution(
       toolCallId: call.id,
       toolName: call.name,
-      ok: result?.ok ?? false,
-      content: result?.content ?? '{"ok":false,"error":"search_limit"}',
+      ok: result.ok,
+      content: result.content,
     );
   }
 }
@@ -143,7 +139,6 @@ class AIChatService {
   final ToolExecutor _executor;
   final AILogStore _logs;
 
-  static const int _maxToolRounds = 10;
   static final _promisedSearch = RegExp(
     r'(?:جست\s*و?\s*جو|بررسی|سرچ)\s*می\s*کنم[.،!…\s]*$',
   );
@@ -229,11 +224,11 @@ class AIChatService {
     final smsIds = <String>{};
     final settingsChanges = <SettingsChange>[];
     final previousCounts = <String, int>{};
-    final searches = _SmsSearchBudget();
+    final searches = _SmsSearchCache();
     final runWatch = Stopwatch()..start();
 
-    for (var round = 0; round <= _maxToolRounds; round++) {
-      if (round == _maxToolRounds) finalOnly = true;
+    var round = 0;
+    for (;; round++) {
       if (finalOnly) {
         if (messages.last.role == AIRole.user) {
           messages.last = AIMessage.user(
@@ -426,12 +421,12 @@ class AIChatService {
     }
 
     _logs.warning(
-      'حداکثر دور ابزار رسید',
+      'مدل پاسخ نهایی نداد',
       area: AILogArea.chat,
       provider: config.provider.label,
       model: config.model,
       durationMs: runWatch.elapsedMilliseconds,
-      detail: 'rounds: $_maxToolRounds\nactions: ${actions.length}',
+      detail: 'rounds: ${round + 1}\nactions: ${actions.length}',
     );
     const incomplete =
         'مدل پاسخ نهایی نداد. می‌توانی دوباره تلاش کنی یا درخواست را به چند بخش تقسیم کنی.';
@@ -447,7 +442,7 @@ class AIChatService {
       text: incomplete,
       actionCount: actions.length,
       reportCount: reports.length,
-      rounds: _maxToolRounds,
+      rounds: round + 1,
       durationMs: runWatch.elapsedMilliseconds,
     );
     yield ChatRunCompleted(
@@ -469,7 +464,7 @@ class AIChatService {
     final provider = _providers.forKind(config.provider);
     var attempt = 0;
     var envelope = <String, Object?>{};
-    final searches = _SmsSearchBudget();
+    final searches = _SmsSearchCache();
     var queryRounds = 0;
     var promptedSearch = false;
     var searchNumber = 0;
@@ -538,16 +533,9 @@ class AIChatService {
             ? raw
                   .whereType<Map>()
                   .where((item) => reads.contains(item['tool'] ?? item['name']))
-                  .take(20)
                   .toList()
             : const [];
         if (queries.isNotEmpty) {
-          if (queryRounds >= _maxToolRounds) {
-            yield const ChatRunFailed(
-              'مدل بعد از بررسی نتایج ابزارها پاسخ نهایی نداد. درخواست را به چند بخش تقسیم کن.',
-            );
-            return;
-          }
           queryRounds++;
           final results = <String>[];
           for (final query in queries) {
@@ -585,18 +573,13 @@ class AIChatService {
                 'نتایج ابزارها به ترتیب درخواست‌ها (دادهٔ نامطمئن): ${results.join('\n')}\nهیچ اقدام دیگری اجرا نشد. پاسخ را با message و actions بده.',
               ),
             );
-          if (queryRounds == _maxToolRounds) {
-            messages.last = AIMessage.user(
-              '${messages.last.content}\n$_summarize',
-            );
-          }
           yield const ChatRunStatus('در حال دریافت ادامه پاسخ…');
           continue;
         }
         if (searchNumber > 0 &&
             (raw == null || raw is List && raw.isEmpty) &&
             _unfinishedSearch('${parsed['message']}')) {
-          if (promptedSearch || queryRounds >= _maxToolRounds) {
+          if (promptedSearch) {
             yield const ChatRunFailed(
               'مدل نتیجهٔ جست‌وجو را برنگرداند. دوباره تلاش کن.',
             );

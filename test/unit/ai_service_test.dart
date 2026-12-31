@@ -178,10 +178,10 @@ void main() {
       },
     );
     test(
-      'five successive SMS searches return all results before the final answer in ${mode.name}',
+      'twelve successive SMS searches reach the final answer in ${mode.name}',
       () async {
         final provider = _ScriptedProvider([
-          for (var i = 1; i <= 5; i++)
+          for (var i = 1; i <= 12; i++)
             [
               if (mode == AIToolMode.native) ...[
                 const AIStreamText('جست‌وجو می‌کنم'),
@@ -200,32 +200,32 @@ void main() {
           [
             AIStreamText(
               mode == AIToolMode.native
-                  ? 'نتیجهٔ پنج مورد'
-                  : '{"message":"نتیجهٔ پنج مورد","actions":[]}',
+                  ? 'نتیجهٔ دوازده مورد'
+                  : '{"message":"نتیجهٔ دوازده مورد","actions":[]}',
             ),
           ],
         ]);
         final events = await runSearch(provider, mode);
-        expect(inbox.reads, 5);
-        expect(provider.calls, 6);
+        expect(inbox.reads, 12);
+        expect(provider.calls, 13);
         expect(
           events.whereType<ChatRunCompleted>().single.text,
-          'نتیجهٔ پنج مورد',
+          'نتیجهٔ دوازده مورد',
         );
         expect(
           events.whereType<ChatRunStatus>().where(
             (e) => e.label.contains('جست‌وجوی پیامک'),
           ),
-          hasLength(5),
+          hasLength(12),
         );
         expect(
           provider.lastMessages!.where((m) => m.content.contains('"results"')),
-          hasLength(5),
+          hasLength(12),
         );
       },
     );
-    test('chat limits and feeds back SMS searches in ${mode.name}', () async {
-      final args = ['BANK', 'BANK', for (var i = 0; i < 12; i++) 'OTHER$i'];
+    test('chat caches duplicates without limiting searches in ${mode.name}', () async {
+      final args = ['BANK', 'BANK', for (var i = 0; i < 22; i++) 'OTHER$i'];
       final provider = _ScriptedProvider([
         [
           if (mode == AIToolMode.native)
@@ -274,7 +274,7 @@ void main() {
                 defaultCurrency: CurrencyUnit.toman,
               )
               .toList();
-      expect(inbox.reads, 10);
+      expect(inbox.reads, 23);
       expect(
         provider.lastMessages!.map((m) => m.content).join(),
         contains('اسنپ فود'),
@@ -341,7 +341,7 @@ void main() {
   );
 
   test(
-    'last tool round gets a final synthesis without executing more tools',
+    'model can finish after ten searches',
     () async {
       final provider = _ScriptedProvider([
         for (var i = 0; i < 10; i++)
